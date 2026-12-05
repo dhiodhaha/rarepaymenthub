@@ -116,6 +116,11 @@ export interface NormalizedPayment {
     checkout_url: string;
   } | null;
   bank_transfer: BankTransferDetails | null;
+  /** Set when the payment came from a product checkout or subscription renewal. */
+  product_id: string | null;
+  subscription_id: string | null;
+  coupon_id: string | null;
+  discount: number;
   expires_at: string | null;
   paid_at: string | null;
   created_at: string;

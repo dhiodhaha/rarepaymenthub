@@ -198,6 +198,10 @@ export interface CreateManualTransferCommand {
   customer?: CustomerInput;
   returnUrl?: string;
   expiresIn?: number;
+  productId?: string;
+  subscriptionId?: string;
+  couponId?: string;
+  discount?: number;
 }
 
 export async function createManualTransferPayment(
@@ -264,6 +268,10 @@ export async function createManualTransferPayment(
         uniqueCode: code,
         transferJson: JSON.stringify({ direction: config.direction, accounts: config.accounts }),
         rawProviderJson: null,
+        productId: cmd.productId ?? null,
+        subscriptionId: cmd.subscriptionId ?? null,
+        couponId: cmd.couponId ?? null,
+        discount: cmd.discount ?? 0,
         expiresAt: new Date(now.getTime() + expiresIn * 1000).toISOString(),
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),

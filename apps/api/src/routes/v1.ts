@@ -22,6 +22,7 @@ import {
 } from '../services/manual-transfer';
 import { sendTestWebhook } from '../services/webhooks';
 import { VA_BANKS, type Env } from '../types/env';
+import { registerV1CommerceRoutes } from './commerce';
 
 const createPaymentSchema = z.object({
   amount: z.number().int().positive(),
@@ -292,6 +293,8 @@ export function createV1Router(fetchFn: FetchLike = fetch) {
       response_body: delivery.responseBody,
     });
   });
+
+  registerV1CommerceRoutes(router, fetchFn);
 
   return router;
 }

@@ -36,6 +36,7 @@ import { serializePayment, simulatePaymentOutcome } from '../services/payments';
 import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode } from '../types/env';
 import { publicBaseUrl } from '../lib/base-url';
+import { registerAdminCommerceRoutes } from './commerce';
 
 const createAppSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -755,6 +756,8 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     );
     return c.json(result);
   });
+
+  registerAdminCommerceRoutes(router, fetchFn);
 
   return router;
 }

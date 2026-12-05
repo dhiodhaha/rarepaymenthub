@@ -1,7 +1,15 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { createDb } from '../db/client';
-import { apps, payments, webhookDeliveries, type AppRow } from '../db/schema';
+import {
+  apps,
+  coupons,
+  payments,
+  products,
+  subscriptions,
+  webhookDeliveries,
+  type AppRow,
+} from '../db/schema';
 import { encryptSecret, sha256Hex } from '../lib/crypto';
 import { RareApiError } from '../lib/errors';
 import { createAppKeys, createPrefixedId, maskSecret } from '../lib/id';
@@ -20,6 +28,13 @@ import {
   reviewManualTransfer,
   saveManualTransferSettings,
 } from '../services/manual-transfer';
+import {
+  couponInputSchema,
+  productInputSchema,
+  serializeCoupon,
+  serializeProduct,
+  serializeSubscription,
+} from '../services/commerce';
 import { serializePayment, simulatePaymentOutcome } from '../services/payments';
 import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode, ProviderName } from '../types/env';
@@ -193,6 +208,71 @@ const MCP_TOOLS: McpToolDef[] = [
       type: 'object',
       properties: {
         settings: { type: 'object' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_list_products',
+    description: 'List a project\'s products (one-time and subscription plans) with prices in IDR and lookup_keys.',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug'],
+      properties: { app_id_or_slug: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_upsert_product',
+    description:
+      'Create a product, or update name/description/price/active of an existing one with the same lookup_key. interval: one_time | month | year (interval cannot change after creation). Apps sell it via POST /v1/checkouts { product: "<lookup_key>" }.',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug', 'lookup_key', 'name', 'price'],
+      properties: {
+        app_id_or_slug: { type: 'string' },
+        lookup_key: { type: 'string', description: 'e.g. pro_monthly' },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        price: { type: 'integer', description: 'IDR, at least 1000' },
+        interval: { type: 'string', enum: ['one_time', 'month', 'year'], default: 'one_time' },
+        interval_count: { type: 'integer', default: 1 },
+        active: { type: 'boolean', default: true },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_create_coupon',
+    description:
+      'Create a coupon code for a project: exactly one of percent_off (1-99) or amount_off (IDR). duration once = first payment only, forever = also every subscription renewal. Optional product_ids, max_redemptions, expires_at (ISO).',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug', 'code'],
+      properties: {
+        app_id_or_slug: { type: 'string' },
+        code: { type: 'string' },
+        percent_off: { type: 'integer' },
+        amount_off: { type: 'integer' },
+        duration: { type: 'string', enum: ['once', 'forever'], default: 'once' },
+        product_ids: { type: 'array', items: { type: 'string' } },
+        max_redemptions: { type: 'integer' },
+        expires_at: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_list_subscriptions',
+    description: 'List subscriptions for a project (optionally by status or customer_ref) with period dates.',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug'],
+      properties: {
+        app_id_or_slug: { type: 'string' },
+        mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
+        status: { type: 'string', enum: ['incomplete', 'active', 'past_due', 'canceled', 'expired'] },
+        customer_ref: { type: 'string' },
       },
       additionalProperties: false,
     },
@@ -495,6 +575,119 @@ async function executeMcpTool(
         throw new RareApiError(422, 'no_bank_accounts', 'Add at least one bank account before enabling.');
       }
       return saveManualTransferSettings(db, parsed.data);
+    }
+
+    case 'rare_list_products': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const rows = await db.select().from(products).where(eq(products.appId, appRow.id)).orderBy(products.price);
+      return { count: rows.length, products: rows.map(serializeProduct) };
+    }
+
+    case 'rare_upsert_product': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const { app_id_or_slug: _ignored, ...input } = args;
+      const parsed = productInputSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new RareApiError(400, 'invalid_request', 'Invalid product.', { issues: parsed.error.issues });
+      }
+      const body = parsed.data;
+      const now = new Date().toISOString();
+      const existing = await db
+        .select()
+        .from(products)
+        .where(and(eq(products.appId, appRow.id), eq(products.lookupKey, body.lookup_key)))
+        .get();
+      if (existing) {
+        if (existing.interval !== body.interval) {
+          throw new RareApiError(
+            409,
+            'interval_immutable',
+            `"${body.lookup_key}" is ${existing.interval}; create a new lookup_key for a different interval.`,
+          );
+        }
+        await db
+          .update(products)
+          .set({
+            name: body.name,
+            description: body.description ?? existing.description,
+            price: body.price,
+            active: body.active ? 1 : 0,
+            updatedAt: now,
+          })
+          .where(eq(products.id, existing.id));
+        const row = (await db.select().from(products).where(eq(products.id, existing.id)).get())!;
+        return { created: false, product: serializeProduct(row) };
+      }
+      const id = createPrefixedId('prod');
+      await db.insert(products).values({
+        id,
+        appId: appRow.id,
+        lookupKey: body.lookup_key,
+        name: body.name,
+        description: body.description ?? null,
+        price: body.price,
+        interval: body.interval,
+        intervalCount: body.interval === 'one_time' ? 1 : body.interval_count,
+        active: body.active ? 1 : 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const row = (await db.select().from(products).where(eq(products.id, id)).get())!;
+      return { created: true, product: serializeProduct(row) };
+    }
+
+    case 'rare_create_coupon': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const { app_id_or_slug: _ignored, ...input } = args;
+      const parsed = couponInputSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new RareApiError(400, 'invalid_request', 'Invalid coupon.', { issues: parsed.error.issues });
+      }
+      const body = parsed.data;
+      const clash = await db
+        .select()
+        .from(coupons)
+        .where(and(eq(coupons.appId, appRow.id), eq(coupons.code, body.code)))
+        .get();
+      if (clash) throw new RareApiError(409, 'coupon_code_taken', `Coupon "${body.code}" already exists.`);
+      const now = new Date().toISOString();
+      const id = createPrefixedId('cpn');
+      await db.insert(coupons).values({
+        id,
+        appId: appRow.id,
+        code: body.code,
+        percentOff: body.percent_off ?? null,
+        amountOff: body.amount_off ?? null,
+        duration: body.duration,
+        productIdsJson: body.product_ids && body.product_ids.length > 0 ? JSON.stringify(body.product_ids) : null,
+        maxRedemptions: body.max_redemptions ?? null,
+        expiresAt: body.expires_at ?? null,
+        active: body.active ? 1 : 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const row = (await db.select().from(coupons).where(eq(coupons.id, id)).get())!;
+      return serializeCoupon(row);
+    }
+
+    case 'rare_list_subscriptions': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const mode: PaymentMode = args.mode === 'live' ? 'live' : 'test';
+      const conditions = [eq(subscriptions.appId, appRow.id), eq(subscriptions.mode, mode)];
+      const status = args.status;
+      if (status === 'incomplete' || status === 'active' || status === 'past_due' || status === 'canceled' || status === 'expired') {
+        conditions.push(eq(subscriptions.status, status));
+      }
+      if (typeof args.customer_ref === 'string') conditions.push(eq(subscriptions.customerRef, args.customer_ref));
+      const rows = await db
+        .select()
+        .from(subscriptions)
+        .where(and(...conditions))
+        .orderBy(desc(subscriptions.createdAt))
+        .limit(100);
+      const productRows = await db.select().from(products).where(eq(products.appId, appRow.id));
+      const byId = new Map(productRows.map((p) => [p.id, p]));
+      return { count: rows.length, subscriptions: rows.map((r) => serializeSubscription(r, byId.get(r.productId))) };
     }
 
     case 'rare_replay_delivery': {

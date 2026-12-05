@@ -68,9 +68,77 @@ export const payments = sqliteTable('payments', {
   reviewedAt: text('reviewed_at'),
   reviewedBy: text('reviewed_by'),
   reviewNote: text('review_note'),
+  productId: text('product_id'),
+  subscriptionId: text('subscription_id'),
+  couponId: text('coupon_id'),
+  discount: integer('discount').notNull().default(0),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const products = sqliteTable('products', {
+  id: text('id').primaryKey(),
+  appId: text('app_id')
+    .notNull()
+    .references(() => apps.id, { onDelete: 'cascade' }),
+  lookupKey: text('lookup_key').notNull(),
+  name: text('name').notNull(),
+  description: text('description'),
+  price: integer('price').notNull(),
+  interval: text('interval', { enum: ['one_time', 'month', 'year'] }).notNull().default('one_time'),
+  intervalCount: integer('interval_count').notNull().default(1),
+  active: integer('active').notNull().default(1),
+  metadataJson: text('metadata_json'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const coupons = sqliteTable('coupons', {
+  id: text('id').primaryKey(),
+  appId: text('app_id')
+    .notNull()
+    .references(() => apps.id, { onDelete: 'cascade' }),
+  code: text('code').notNull(),
+  percentOff: integer('percent_off'),
+  amountOff: integer('amount_off'),
+  duration: text('duration', { enum: ['once', 'forever'] }).notNull().default('once'),
+  productIdsJson: text('product_ids_json'),
+  maxRedemptions: integer('max_redemptions'),
+  redeemedCount: integer('redeemed_count').notNull().default(0),
+  expiresAt: text('expires_at'),
+  active: integer('active').notNull().default(1),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const subscriptions = sqliteTable('subscriptions', {
+  id: text('id').primaryKey(),
+  appId: text('app_id')
+    .notNull()
+    .references(() => apps.id, { onDelete: 'cascade' }),
+  mode: text('mode', { enum: ['test', 'live'] }).notNull(),
+  productId: text('product_id')
+    .notNull()
+    .references(() => products.id),
+  customerRef: text('customer_ref'),
+  customerJson: text('customer_json'),
+  status: text('status', {
+    enum: ['incomplete', 'active', 'past_due', 'canceled', 'expired'],
+  }).notNull(),
+  couponId: text('coupon_id'),
+  currentPeriodStart: text('current_period_start'),
+  currentPeriodEnd: text('current_period_end'),
+  cancelAtPeriodEnd: integer('cancel_at_period_end').notNull().default(0),
+  canceledAt: text('canceled_at'),
+  dueNotifiedFor: text('due_notified_for'),
+  latestPaymentId: text('latest_payment_id'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export type ProductRow = typeof products.$inferSelect;
+export type CouponRow = typeof coupons.$inferSelect;
+export type SubscriptionRow = typeof subscriptions.$inferSelect;
 
 export const hubSettings = sqliteTable('hub_settings', {
   key: text('key').primaryKey(),

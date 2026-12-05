@@ -17,6 +17,7 @@ import type {
   ProviderName,
   VaBank,
 } from '../types/env';
+import { onCommercePaymentPaid } from './commerce';
 import { createManualTransferPayment, expireStaleManualTransfers } from './manual-transfer';
 import { enqueueAppWebhook } from './webhooks';
 
@@ -82,6 +83,10 @@ export function serializePayment(row: PaymentRow): NormalizedPayment {
         }
       : null,
     bank_transfer: row.provider === 'manual' ? serializeBankTransfer(row) : null,
+    product_id: row.productId,
+    subscription_id: row.subscriptionId,
+    coupon_id: row.couponId,
+    discount: row.discount,
     expires_at: row.expiresAt,
     paid_at: row.paidAt,
     created_at: row.createdAt,
@@ -122,6 +127,11 @@ export interface CreatePaymentCommand {
   customer?: CustomerInput;
   returnUrl?: string;
   expiresIn?: number;
+  /** Commerce linkage, set by checkouts and subscription renewals. */
+  productId?: string;
+  subscriptionId?: string;
+  couponId?: string;
+  discount?: number;
 }
 
 export async function createPayment(
@@ -211,6 +221,10 @@ export async function createPayment(
     rawProviderJson: JSON.stringify(providerResult.raw),
     expiresAt: providerResult.expiresAt ?? null,
     paidAt: providerResult.paidAt ?? null,
+    productId: cmd.productId ?? null,
+    subscriptionId: cmd.subscriptionId ?? null,
+    couponId: cmd.couponId ?? null,
+    discount: cmd.discount ?? 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -341,6 +355,10 @@ export async function applyProviderUpdate(
   const refreshed = await db.select().from(payments).where(eq(payments.id, existing.id)).get();
   if (!refreshed) {
     throw new RareApiError(500, 'db_read_failed', 'Failed to reload updated payment.');
+  }
+
+  if (prevStatus !== 'paid' && nextStatus === 'paid' && (refreshed.subscriptionId || refreshed.couponId)) {
+    await onCommercePaymentPaid(env, db, refreshed, fetchFn);
   }
 
   const shouldNotify =

@@ -208,6 +208,18 @@ Available when the hub owner enabled it in `/admin` → Providers and `methods.b
 - Approval sends the normal `payment.paid` webhook; rejection sends `payment.failed`. Confirmation is manual, so tell the buyer it can take a while outside business hours.
 - `409 unique_code_exhausted` means too many pending transfers share this amount; offer another method or retry later.
 
+### 3c. Products, Coupons & Subscriptions
+
+When the project sells plans, don't hardcode prices in the app. The owner manages the catalog in `/admin` or via MCP (`rare_upsert_product`, `rare_create_coupon`), and the app reads it:
+
+- `GET /v1/products` lists active products: `{ id, lookup_key, name, price, interval: "one_time" | "month" | "year", interval_count }`.
+- `POST /v1/checkouts` with `Idempotency-Key` and `{ "product": "pro_monthly", "coupon_code": "LAUNCH20", "customer_ref": "<your user id>", "method": "qris" }` returns `{ payment, subscription, pricing }`. Render `payment` exactly like section 3. `pricing` has `list_price`, `discount`, `amount` for the summary.
+- Subscriptions start `incomplete` and become `active` when the first payment is paid (`subscription.activated`).
+- QRIS and VA can't auto-debit. Rare sends `subscription.due` 3 days before `current_period_end`; the app then asks the customer to pay `POST /v1/subscriptions/:id/renew` (Idempotency-Key `renew-<sub_id>-<current_period_end>`). Paying early or late within the grace period keeps the billing date (`subscription.renewed`).
+- Unpaid at period end: `subscription.past_due`; still unpaid 3 days later: `subscription.expired`. Grant access while `status` is `active` or `past_due`; revoke on `expired` or `canceled`.
+- `POST /v1/subscriptions/:id/cancel` with `{ "at_period_end": true }` keeps access until the period ends.
+- Look up a user's plan with `GET /v1/subscriptions?customer_ref=<your user id>`, but treat webhooks as the source of truth for granting access.
+
 ### 4. Get / Check / Refresh QRIS / Simulate
 - `GET /v1/payments/:id` — current normalized payment object.
 - `POST /v1/payments/:id/check` — force upstream status sync.
