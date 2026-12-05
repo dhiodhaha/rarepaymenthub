@@ -120,3 +120,15 @@ bun run build:api
 - Project API keys (`rare_test_...`, `rare_live_...`) are **SHA-256 hashed** at rest and shown once at creation/rotation.
 - Project `webhook_secret` values are **AES-256-GCM encrypted** at rest using `ENCRYPTION_KEY`.
 - Outbound webhooks are signed with `X-Rare-Signature: t=<unix_sec>,v1=<hmac_sha256_hex>` and retried via Cloudflare Queues + DLQ.
+
+---
+
+## License
+
+[FSL-1.1-ALv2](LICENSE.md) (Functional Source License), a [Fair Source](https://fair.io) license.
+
+- **You can** self-host Rare, modify it, and use it to take payments for your own apps and business, including commercial ones.
+- **You can't** offer Rare, or a product substantially like it, as a commercial hosted service or resell it.
+- **Two years after each release**, that version becomes Apache-2.0 automatically.
+
+Rare is source-available, not OSI open source.
