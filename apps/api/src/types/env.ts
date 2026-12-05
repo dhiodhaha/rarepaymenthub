@@ -1,6 +1,9 @@
 export type PaymentMode = 'test' | 'live';
+/** Gateway a project routes QRIS/VA/card through. */
 export type ProviderName = 'piti' | 'sumopod';
-export type PaymentMethod = 'qris' | 'va' | 'card';
+/** Who processed a payment: a gateway, or the hub itself for manual bank transfers. */
+export type PaymentProvider = ProviderName | 'manual';
+export type PaymentMethod = 'qris' | 'va' | 'card' | 'bank_transfer';
 export type PaymentStatus = 'pending' | 'paid' | 'expired' | 'failed' | 'refunded';
 export type FeePayer = 'merchant' | 'customer';
 
@@ -44,6 +47,9 @@ export interface Env {
   SUMOPOD_LIVE_WEBHOOK_TOKEN?: string;
   SUMOPOD_SANDBOX_WEBHOOK_SECRET?: string;
   SUMOPOD_LIVE_WEBHOOK_SECRET?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
 }
 
 export interface CustomerInput {
@@ -52,14 +58,34 @@ export interface CustomerInput {
   phone?: string;
 }
 
-export type PaymentDisplayMode = 'native_qr' | 'native_va' | 'redirect';
+export type PaymentDisplayMode = 'native_qr' | 'native_va' | 'native_manual_transfer' | 'redirect';
+
+export interface BankAccount {
+  bank: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+}
+
+export interface BankTransferDetails {
+  direction: 'subtract' | 'add';
+  unique_code: number;
+  /** Exact amount the buyer must transfer (amount -/+ unique_code). */
+  transfer_amount: number;
+  accounts: BankAccount[];
+  claimed_at: string | null;
+  proof_url: string | null;
+  payer_note: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+}
 
 export interface NormalizedPayment {
   id: string;
   object: 'payment';
   app_id: string;
   mode: PaymentMode;
-  provider: ProviderName;
+  provider: PaymentProvider;
   provider_payment_id: string;
   reference: string;
   method: PaymentMethod;
@@ -89,6 +115,7 @@ export interface NormalizedPayment {
   card: {
     checkout_url: string;
   } | null;
+  bank_transfer: BankTransferDetails | null;
   expires_at: string | null;
   paid_at: string | null;
   created_at: string;
@@ -99,7 +126,7 @@ export interface MethodAvailabilityItem {
   method: PaymentMethod;
   code: string;
   label: string;
-  provider: ProviderName;
+  provider: PaymentProvider;
   ux: PaymentDisplayMode;
   available: boolean;
   unavailable_reason: string | null;
@@ -125,5 +152,6 @@ export interface NormalizedMethodsResponse {
       banks: MethodAvailabilityItem[];
     };
     card: MethodAvailabilityItem;
+    bank_transfer?: MethodAvailabilityItem & { accounts: BankAccount[] };
   };
 }

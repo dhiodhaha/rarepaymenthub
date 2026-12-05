@@ -23,6 +23,7 @@ export const apps = sqliteTable('apps', {
   lastWebhookOkAt: text('last_webhook_ok_at'),
   lastWebhookStatus: integer('last_webhook_status'),
   lastWebhookError: text('last_webhook_error'),
+  manualTransferJson: text('manual_transfer_json'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -33,11 +34,11 @@ export const payments = sqliteTable('payments', {
     .notNull()
     .references(() => apps.id, { onDelete: 'cascade' }),
   mode: text('mode', { enum: ['test', 'live'] }).notNull(),
-  provider: text('provider', { enum: ['piti', 'sumopod'] }).notNull(),
+  provider: text('provider', { enum: ['piti', 'sumopod', 'manual'] }).notNull(),
   providerPaymentId: text('provider_payment_id').notNull(),
   idempotencyKey: text('idempotency_key').notNull(),
   reference: text('reference').notNull(),
-  method: text('method', { enum: ['qris', 'va', 'card'] }).notNull(),
+  method: text('method', { enum: ['qris', 'va', 'card', 'bank_transfer'] }).notNull(),
   vaBank: text('va_bank'),
   status: text('status', { enum: ['pending', 'paid', 'expired', 'failed', 'refunded'] }).notNull(),
   paidLate: integer('paid_late').notNull().default(0),
@@ -59,7 +60,21 @@ export const payments = sqliteTable('payments', {
   rawProviderJson: text('raw_provider_json'),
   expiresAt: text('expires_at'),
   paidAt: text('paid_at'),
+  uniqueCode: integer('unique_code'),
+  transferJson: text('transfer_json'),
+  claimedAt: text('claimed_at'),
+  proofUrl: text('proof_url'),
+  payerNote: text('payer_note'),
+  reviewedAt: text('reviewed_at'),
+  reviewedBy: text('reviewed_by'),
+  reviewNote: text('review_note'),
   createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const hubSettings = sqliteTable('hub_settings', {
+  key: text('key').primaryKey(),
+  valueJson: text('value_json').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
 

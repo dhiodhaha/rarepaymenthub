@@ -15,13 +15,18 @@ import {
   simulatePaymentOutcome,
   syncPaymentFromProvider,
 } from '../services/payments';
+import {
+  claimManualTransfer,
+  describeBankTransferMethod,
+  getAppManualTransferConfig,
+} from '../services/manual-transfer';
 import { sendTestWebhook } from '../services/webhooks';
 import { VA_BANKS, type Env } from '../types/env';
 
 const createPaymentSchema = z.object({
   amount: z.number().int().positive(),
   reference: z.string().trim().min(1).max(64),
-  method: z.enum(['qris', 'va', 'card']).default('qris'),
+  method: z.enum(['qris', 'va', 'card', 'bank_transfer']).default('qris'),
   va_bank: z.enum(VA_BANKS).optional(),
   provider: z.enum(['piti', 'sumopod']).optional(),
   description: z.string().trim().max(255).optional(),
@@ -40,6 +45,11 @@ const pingSchema = z.object({
   app_url: z.string().url().max(500).optional(),
   detected_stack: z.string().trim().max(120).optional(),
   webhook_url: z.string().url().max(500).optional(),
+});
+
+const claimSchema = z.object({
+  proof_url: z.string().url().max(2048).optional(),
+  payer_note: z.string().trim().max(280).optional(),
 });
 
 const simulateSchema = z.object({
@@ -129,6 +139,9 @@ export function createV1Router(fetchFn: FetchLike = fetch) {
       fetchFn,
     });
 
+    const manualConfig = await getAppManualTransferConfig(createDb(c.env.DB), appRow);
+    result.methods.bank_transfer = describeBankTransferMethod(manualConfig, amount);
+
     return c.json(result);
   });
 
@@ -211,6 +224,34 @@ export function createV1Router(fetchFn: FetchLike = fetch) {
     const db = createDb(c.env.DB);
     const row = await getAppPayment(db, appRow.id, mode, c.req.param('id'));
     const updated = await syncPaymentFromProvider(c.env, db, row, 'refresh_qris', fetchFn);
+    return c.json(updated);
+  });
+
+  // Buyer pressed "I've transferred" (optionally with a proof URL the app uploaded).
+  router.post('/payments/:id/claim', async (c) => {
+    const appRow = c.get('appRow');
+    const mode = c.get('mode');
+    const rawBody = await c.req.text();
+    let input: z.infer<typeof claimSchema> = {};
+    if (rawBody.trim()) {
+      const parsed = claimSchema.safeParse(JSON.parse(rawBody));
+      if (!parsed.success) {
+        throw new RareApiError(400, 'invalid_request', 'Invalid claim payload.', {
+          issues: parsed.error.issues,
+        });
+      }
+      input = parsed.data;
+    }
+
+    const db = createDb(c.env.DB);
+    const row = await getAppPayment(db, appRow.id, mode, c.req.param('id'));
+    const updated = await claimManualTransfer(
+      c.env,
+      db,
+      row,
+      { proofUrl: input.proof_url, payerNote: input.payer_note },
+      fetchFn,
+    );
     return c.json(updated);
   });
 

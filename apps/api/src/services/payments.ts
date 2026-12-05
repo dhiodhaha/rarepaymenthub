@@ -6,6 +6,8 @@ import { createPrefixedId } from '../lib/id';
 import { getAdapter, resolveProvider } from '../providers/router';
 import type { FetchLike, ProviderPaymentResult } from '../providers/types';
 import type {
+  BankAccount,
+  BankTransferDetails,
   CustomerInput,
   Env,
   NormalizedPayment,
@@ -15,6 +17,7 @@ import type {
   ProviderName,
   VaBank,
 } from '../types/env';
+import { createManualTransferPayment, expireStaleManualTransfers } from './manual-transfer';
 import { enqueueAppWebhook } from './webhooks';
 
 export function serializePayment(row: PaymentRow): NormalizedPayment {
@@ -28,11 +31,14 @@ export function serializePayment(row: PaymentRow): NormalizedPayment {
   }
 
   const checkoutUrl = row.providerCheckoutUrl ?? row.cardUrl ?? null;
-  const displayMode = row.qrisContent
-    ? 'native_qr'
-    : row.vaNumber
-      ? 'native_va'
-      : 'redirect';
+  const displayMode =
+    row.provider === 'manual'
+      ? 'native_manual_transfer'
+      : row.qrisContent
+        ? 'native_qr'
+        : row.vaNumber
+          ? 'native_va'
+          : 'redirect';
 
   return {
     id: row.id,
@@ -75,10 +81,31 @@ export function serializePayment(row: PaymentRow): NormalizedPayment {
           checkout_url: row.cardUrl,
         }
       : null,
+    bank_transfer: row.provider === 'manual' ? serializeBankTransfer(row) : null,
     expires_at: row.expiresAt,
     paid_at: row.paidAt,
     created_at: row.createdAt,
     updated_at: row.updatedAt,
+  };
+}
+
+function serializeBankTransfer(row: PaymentRow): BankTransferDetails {
+  let snapshot: { direction?: 'subtract' | 'add'; accounts?: BankAccount[] } = {};
+  try {
+    snapshot = row.transferJson ? JSON.parse(row.transferJson) : {};
+  } catch {
+    snapshot = {};
+  }
+  return {
+    direction: snapshot.direction ?? (row.total <= row.amount ? 'subtract' : 'add'),
+    unique_code: row.uniqueCode ?? Math.abs(row.amount - row.total),
+    transfer_amount: row.total,
+    accounts: snapshot.accounts ?? [],
+    claimed_at: row.claimedAt,
+    proof_url: row.proofUrl,
+    payer_note: row.payerNote,
+    reviewed_at: row.reviewedAt,
+    review_note: row.reviewNote,
   };
 }
 
@@ -117,6 +144,11 @@ export async function createPayment(
 
   if (existing) {
     return { payment: serializePayment(existing), created: false };
+  }
+
+  if (cmd.method === 'bank_transfer') {
+    const saved = await createManualTransferPayment(env, db, cmd, fetchFn);
+    return { payment: serializePayment(saved), created: true };
   }
 
   const chosenProvider = resolveProvider({
@@ -218,6 +250,16 @@ export async function syncPaymentFromProvider(
   action: 'check' | 'refresh_qris',
   fetchFn: FetchLike = fetch,
 ): Promise<NormalizedPayment> {
+  if (row.provider === 'manual') {
+    if (action === 'refresh_qris') {
+      throw new RareApiError(409, 'not_qris', 'Only QRIS payments can refresh QR codes.');
+    }
+    // No upstream to poll: status changes come from owner review or expiry.
+    if (row.status === 'pending') await expireStaleManualTransfers(env, db, fetchFn);
+    const fresh = await db.select().from(payments).where(eq(payments.id, row.id)).get();
+    return serializePayment(fresh ?? row);
+  }
+
   if (action === 'refresh_qris') {
     if (row.method !== 'qris') {
       throw new RareApiError(409, 'not_qris', 'Only QRIS payments can refresh QR codes.');
@@ -340,8 +382,8 @@ export async function simulatePaymentOutcome(
     throw new RareApiError(409, 'already_paid', 'A paid payment cannot transition to another state.');
   }
 
-  const adapter = getAdapter(row.provider);
-  if (row.provider === 'piti' && outcome === 'paid' && adapter.simulatePayment && adapter.isConfigured(env, 'test')) {
+  const adapter = row.provider === 'piti' ? getAdapter('piti') : null;
+  if (adapter && outcome === 'paid' && adapter.simulatePayment && adapter.isConfigured(env, 'test')) {
     try {
       const upstream = await adapter.simulatePayment(env, 'test', row.providerPaymentId, fetchFn);
       const updated = await applyProviderUpdate(env, db, row, upstream, fetchFn, {

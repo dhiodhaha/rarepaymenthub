@@ -78,7 +78,7 @@ describe('Rare Payment Hub Remote MCP Server (/mcp)', () => {
     const listed = await callMcp('tools/list');
     expect(listed.result.tools?.map((t) => t.name)).toContain('rare_switch_provider');
     expect(listed.result.tools?.map((t) => t.name)).toContain('rare_get_checkout_blueprint');
-    expect(listed.result.tools?.length).toBe(10);
+    expect(listed.result.tools?.length).toBe(12);
 
     const created = await callMcp('tools/call', {
       name: 'rare_create_project',

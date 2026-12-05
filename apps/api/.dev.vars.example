@@ -23,3 +23,9 @@ SUMOPOD_SANDBOX_WEBHOOK_TOKEN=whtok_sandbox_replace_me
 SUMOPOD_LIVE_WEBHOOK_TOKEN=whtok_live_replace_me
 SUMOPOD_SANDBOX_WEBHOOK_SECRET=
 SUMOPOD_LIVE_WEBHOOK_SECRET=
+
+# Optional: Telegram approvals for manual bank transfers.
+# Create a bot with @BotFather, put your chat id below, then POST /admin/api/telegram/setup once.
+# TELEGRAM_BOT_TOKEN=123456:ABC...
+# TELEGRAM_CHAT_ID=123456789
+# TELEGRAM_WEBHOOK_SECRET=any_random_string

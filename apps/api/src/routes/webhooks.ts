@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { createDb } from '../db/client';
+import { timingSafeEqual } from '../lib/crypto';
 import { RareApiError } from '../lib/errors';
 import type { FetchLike } from '../providers/types';
+import { handleTelegramUpdate } from '../services/manual-transfer';
 import { handlePitiInboundWebhook, handleSumopodInboundWebhook } from '../services/webhooks';
 import type { Env, PaymentMode } from '../types/env';
 
@@ -43,6 +45,18 @@ export function createWebhooksRouter(fetchFn: FetchLike = fetch) {
       fetchFn,
     );
     return c.json(result, 200);
+  });
+
+  // Approve / Reject buttons on manual transfer claims. Registered via POST /admin/telegram/setup.
+  router.post('/telegram', async (c) => {
+    const expected = c.env.TELEGRAM_WEBHOOK_SECRET;
+    const given = c.req.header('X-Telegram-Bot-Api-Secret-Token') ?? '';
+    if (!expected || !timingSafeEqual(given, expected)) {
+      throw new RareApiError(401, 'invalid_signature', 'Invalid Telegram secret token.');
+    }
+    const update = await c.req.json().catch(() => ({}));
+    await handleTelegramUpdate(c.env, createDb(c.env.DB), update, fetchFn);
+    return c.json({ ok: true });
   });
 
   return router;

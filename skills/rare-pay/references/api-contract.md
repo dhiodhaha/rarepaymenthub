@@ -173,6 +173,41 @@ Response `201` (or `200` on idempotent replay):
 }
 ```
 
+### 3b. Manual Bank Transfer (`method: "bank_transfer"`)
+
+Available when the hub owner enabled it in `/admin` → Providers and `methods.bank_transfer.available` is `true`. No gateway fee.
+
+```json
+// POST /v1/payments  { "amount": 99000, "reference": "order-123", "method": "bank_transfer" }
+{
+  "id": "pay_...",
+  "provider": "manual",
+  "method": "bank_transfer",
+  "display_mode": "native_manual_transfer",
+  "status": "pending",
+  "amount": 99000,
+  "total": 98653,
+  "fee": 0,
+  "bank_transfer": {
+    "direction": "subtract",
+    "unique_code": 347,
+    "transfer_amount": 98653,
+    "accounts": [{ "bank": "bca", "bank_name": "BCA", "account_number": "1234567890", "account_name": "PT Contoh" }],
+    "claimed_at": null,
+    "proof_url": null,
+    "payer_note": null,
+    "reviewed_at": null,
+    "review_note": null
+  },
+  "expires_at": "2026-12-06T10:00:00.000Z"
+}
+```
+
+- Show `bank_transfer.transfer_amount` **exactly**, digits included. The unique code is how the owner matches the transfer in their bank mutation.
+- After the buyer transfers, call `POST /v1/payments/:id/claim` with optional `{ "proof_url": "...", "payer_note": "..." }`. The owner gets a Telegram/`/admin` approval request.
+- Approval sends the normal `payment.paid` webhook; rejection sends `payment.failed`. Confirmation is manual, so tell the buyer it can take a while outside business hours.
+- `409 unique_code_exhausted` means too many pending transfers share this amount; offer another method or retry later.
+
 ### 4. Get / Check / Refresh QRIS / Simulate
 - `GET /v1/payments/:id` — current normalized payment object.
 - `POST /v1/payments/:id/check` — force upstream status sync.

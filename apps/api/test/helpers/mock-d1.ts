@@ -16,9 +16,10 @@ export function createTestD1(): D1Database {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
 
-  const migrationPath = path.resolve(__dirname, '../../migrations/0001_initial.sql');
-  const migrationSql = fs.readFileSync(migrationPath, 'utf8');
-  sqlite.exec(migrationSql);
+  const migrationsDir = path.resolve(__dirname, '../../migrations');
+  for (const file of fs.readdirSync(migrationsDir).filter((f) => f.endsWith('.sql')).sort()) {
+    sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
+  }
 
   function makeStatement(query: string, bound: unknown[] = []): D1PreparedStatement {
     const stmt = {

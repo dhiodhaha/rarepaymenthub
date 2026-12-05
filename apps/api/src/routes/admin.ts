@@ -20,6 +20,18 @@ import { pitiAdapter } from '../providers/piti';
 import { resolveAvailableMethods } from '../providers/router';
 import { sumopodAdapter } from '../providers/sumopod';
 import type { FetchLike } from '../providers/types';
+import {
+  describeBankTransferMethod,
+  expireStaleManualTransfers,
+  getManualTransferSettings,
+  manualTransferOverrideSchema,
+  manualTransferSettingsSchema,
+  parseAppOverride,
+  registerTelegramWebhook,
+  resolveManualTransferConfig,
+  reviewManualTransfer,
+  saveManualTransferSettings,
+} from '../services/manual-transfer';
 import { serializePayment, simulatePaymentOutcome } from '../services/payments';
 import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode } from '../types/env';
@@ -47,6 +59,12 @@ const updateAppSchema = z.object({
   default_provider: z.enum(['piti', 'sumopod']).optional(),
   allow_piti_va_fallback: z.boolean().optional(),
   enabled: z.boolean().optional(),
+  /** null clears the override so the project follows the global settings. */
+  manual_transfer: manualTransferOverrideSchema.nullable().optional(),
+});
+
+const reviewSchema = z.object({
+  note: z.string().trim().max(280).optional(),
 });
 
 const rotateSchema = z.object({
@@ -82,6 +100,7 @@ function serializeAdminApp(appRow: AppRow) {
     default_provider: appRow.defaultProvider,
     allow_piti_va_fallback: Boolean(appRow.allowPitiVaFallback),
     webhook_url: appRow.webhookUrl,
+    manual_transfer: parseAppOverride(appRow),
     enabled: Boolean(appRow.enabled),
     connection_state: deriveConnectionState(appRow),
     test_api_key_hint: appRow.testApiKeyHint,
@@ -431,6 +450,11 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     if (parsed.data.enabled !== undefined) {
       updates.enabled = parsed.data.enabled ? 1 : 0;
     }
+    if (parsed.data.manual_transfer !== undefined) {
+      const override = parsed.data.manual_transfer;
+      updates.manualTransferJson =
+        override && Object.keys(override).length > 0 ? JSON.stringify(override) : null;
+    }
 
     await db.update(apps).set(updates).where(eq(apps.id, existing.id));
     const updated = await db.select().from(apps).where(eq(apps.id, existing.id)).get();
@@ -515,6 +539,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     const search = c.req.query('q')?.trim().toLowerCase() ?? '';
 
     const db = createDb(c.env.DB);
+    await expireStaleManualTransfers(c.env, db, fetchFn);
     const [allApps, modeRows] = await Promise.all([
       db.select().from(apps),
       db
@@ -526,7 +551,20 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     ]);
 
     const appMap = new Map(allApps.map((a) => [a.id, a]));
-    const counts = { all: 0, paid: 0, pending: 0, expired: 0, failed: 0, refunded: 0 };
+    const counts = {
+      all: 0,
+      paid: 0,
+      pending: 0,
+      expired: 0,
+      failed: 0,
+      refunded: 0,
+      awaiting_review: 0,
+    };
+    // Manual transfers still waiting on the owner: open ones, plus expired ones the buyer claimed.
+    const awaitingReview = (row: (typeof modeRows)[number]) =>
+      row.provider === 'manual' &&
+      !row.reviewedAt &&
+      (row.status === 'pending' || (row.status === 'expired' && Boolean(row.claimedAt)));
 
     const filteredByScope = modeRows.filter((row) => {
       if (appIdFilter && row.appId !== appIdFilter) return false;
@@ -542,12 +580,18 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     for (const row of filteredByScope) {
       counts.all += 1;
       counts[row.status] += 1;
+      if (awaitingReview(row)) counts.awaiting_review += 1;
     }
 
     const finalRows =
-      statusFilter && statusFilter !== 'all'
-        ? filteredByScope.filter((r) => r.status === statusFilter)
-        : filteredByScope;
+      statusFilter === 'awaiting_review'
+        ? filteredByScope
+            .filter(awaitingReview)
+            // Claimed transfers first: those buyers say the money is already sent.
+            .sort((a, b) => Number(Boolean(b.claimedAt)) - Number(Boolean(a.claimedAt)))
+        : statusFilter && statusFilter !== 'all'
+          ? filteredByScope.filter((r) => r.status === statusFilter)
+          : filteredByScope;
 
     return c.json({
       counts,
@@ -577,6 +621,67 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
 
     const updated = await simulatePaymentOutcome(c.env, db, row, outcome, fetchFn);
     return c.json({ data: updated });
+  });
+
+  router.post('/payments/:id/review', async (c) => {
+    const decision = c.req.query('decision');
+    if (decision !== 'approve' && decision !== 'reject') {
+      throw new RareApiError(400, 'invalid_request', 'Query param "decision" must be approve or reject.');
+    }
+    const rawBody = await c.req.text();
+    const parsed = reviewSchema.safeParse(rawBody.trim() ? JSON.parse(rawBody) : {});
+    if (!parsed.success) {
+      throw new RareApiError(400, 'invalid_request', 'Invalid review note.');
+    }
+
+    const db = createDb(c.env.DB);
+    const row = await db.select().from(payments).where(eq(payments.id, c.req.param('id'))).get();
+    if (!row) {
+      throw new RareApiError(404, 'payment_not_found', 'Payment not found.');
+    }
+    const identity = c.get('adminIdentity');
+    const updated = await reviewManualTransfer(
+      c.env,
+      db,
+      row,
+      decision,
+      { by: identity.email ?? `admin:${identity.method}`, note: parsed.data.note },
+      fetchFn,
+    );
+    return c.json({ data: updated });
+  });
+
+  router.get('/settings/manual-transfer', async (c) => {
+    const db = createDb(c.env.DB);
+    return c.json({
+      data: await getManualTransferSettings(db),
+      telegram: {
+        configured: Boolean(c.env.TELEGRAM_BOT_TOKEN && c.env.TELEGRAM_CHAT_ID),
+        webhook_secret_set: Boolean(c.env.TELEGRAM_WEBHOOK_SECRET),
+      },
+    });
+  });
+
+  router.put('/settings/manual-transfer', async (c) => {
+    const body = await c.req.json().catch(() => {
+      throw new RareApiError(400, 'invalid_json', 'Body must be valid JSON.');
+    });
+    const parsed = manualTransferSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new RareApiError(400, 'invalid_request', 'Invalid manual transfer settings.', {
+        issues: parsed.error.issues,
+      });
+    }
+    if (parsed.data.enabled && parsed.data.accounts.length === 0) {
+      throw new RareApiError(422, 'no_bank_accounts', 'Add at least one bank account before enabling.');
+    }
+    const db = createDb(c.env.DB);
+    return c.json({ data: await saveManualTransferSettings(db, parsed.data) });
+  });
+
+  router.post('/telegram/setup', async (c) => {
+    const result = await registerTelegramWebhook(c.env, publicBaseUrl(c.env, c.req.url), fetchFn);
+    return c.json({ ok: true, webhook_url: result.url });
   });
 
   router.get('/deliveries', async (c) => {
@@ -643,6 +748,11 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
       fetchFn,
     });
 
+    const db = createDb(c.env.DB);
+    result.methods.bank_transfer = describeBankTransferMethod(
+      resolveManualTransferConfig(await getManualTransferSettings(db), null),
+      result.amount,
+    );
     return c.json(result);
   });
 

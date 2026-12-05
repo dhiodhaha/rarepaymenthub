@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { createDb } from '../db/client';
 import { apps, payments, webhookDeliveries, type AppRow } from '../db/schema';
@@ -11,6 +11,15 @@ import {
 } from '../middleware/admin-auth';
 import { resolveAvailableMethods } from '../providers/router';
 import type { FetchLike } from '../providers/types';
+import {
+  describeBankTransferMethod,
+  expireStaleManualTransfers,
+  getAppManualTransferConfig,
+  getManualTransferSettings,
+  manualTransferSettingsSchema,
+  reviewManualTransfer,
+  saveManualTransferSettings,
+} from '../services/manual-transfer';
 import { serializePayment, simulatePaymentOutcome } from '../services/payments';
 import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode, ProviderName } from '../types/env';
@@ -123,7 +132,11 @@ const MCP_TOOLS: McpToolDef[] = [
       properties: {
         app_id_or_slug: { type: 'string' },
         mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
-        status: { type: 'string', enum: ['all', 'pending', 'paid', 'expired', 'failed', 'refunded'] },
+        status: {
+          type: 'string',
+          enum: ['all', 'pending', 'paid', 'expired', 'failed', 'refunded', 'awaiting_review'],
+          description: 'awaiting_review = manual bank transfers waiting for the owner to approve or reject.',
+        },
         limit: { type: 'integer', default: 20 },
       },
       additionalProperties: false,
@@ -153,6 +166,33 @@ const MCP_TOOLS: McpToolDef[] = [
         mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
         errors_only: { type: 'boolean', default: false },
         limit: { type: 'integer', default: 20 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_review_manual_transfer',
+    description:
+      'Approve (-> paid, sends payment.paid) or reject (-> failed) a manual bank transfer after checking the bank mutation for its exact transfer_amount. List candidates with rare_list_payments status=awaiting_review.',
+    inputSchema: {
+      type: 'object',
+      required: ['payment_id', 'decision'],
+      properties: {
+        payment_id: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject'] },
+        note: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_manual_transfer_settings',
+    description:
+      'Read the global manual bank transfer settings, or replace them by passing `settings` (enabled, direction subtract|add, max_code, min_amount, expires_in seconds, accounts[{bank, bank_name, account_number, account_name}]).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        settings: { type: 'object' },
       },
       additionalProperties: false,
     },
@@ -310,7 +350,7 @@ async function executeMcpTool(
       const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
       const mode: PaymentMode = args.mode === 'live' ? 'live' : 'test';
       const amount = typeof args.amount === 'number' && args.amount > 0 ? args.amount : 150_000;
-      return resolveAvailableMethods({
+      const result = await resolveAvailableMethods({
         env,
         app: {
           defaultProvider: appRow.defaultProvider,
@@ -320,6 +360,11 @@ async function executeMcpTool(
         amount,
         fetchFn,
       });
+      result.methods.bank_transfer = describeBankTransferMethod(
+        await getAppManualTransferConfig(db, appRow),
+        amount,
+      );
+      return result;
     }
 
     case 'rare_test_webhook': {
@@ -344,6 +389,20 @@ async function executeMcpTool(
       if (args.app_id_or_slug) {
         const appRow = await findApp(db, String(args.app_id_or_slug));
         conditions.push(eq(payments.appId, appRow.id));
+      }
+      if (args.status === 'awaiting_review') {
+        await expireStaleManualTransfers(env, db, fetchFn);
+        conditions.push(eq(payments.provider, 'manual'), isNull(payments.reviewedAt));
+        const rows = await db
+          .select()
+          .from(payments)
+          .where(and(...conditions))
+          .orderBy(desc(payments.createdAt))
+          .limit(limit);
+        const awaiting = rows.filter(
+          (r) => r.status === 'pending' || (r.status === 'expired' && Boolean(r.claimedAt)),
+        );
+        return { count: awaiting.length, payments: awaiting.map(serializePayment) };
       }
       if (
         typeof args.status === 'string' &&
@@ -405,6 +464,39 @@ async function executeMcpTool(
       };
     }
 
+    case 'rare_review_manual_transfer': {
+      const paymentId = String(args.payment_id ?? '');
+      const row = await db.select().from(payments).where(eq(payments.id, paymentId)).get();
+      if (!row) throw new RareApiError(404, 'payment_not_found', `Payment "${paymentId}" not found.`);
+      if (args.decision !== 'approve' && args.decision !== 'reject') {
+        throw new RareApiError(400, 'invalid_request', 'decision must be approve or reject.');
+      }
+      return reviewManualTransfer(
+        env,
+        db,
+        row,
+        args.decision,
+        { by: 'mcp', note: typeof args.note === 'string' ? args.note.slice(0, 280) : undefined },
+        fetchFn,
+      );
+    }
+
+    case 'rare_manual_transfer_settings': {
+      if (args.settings === undefined) {
+        return getManualTransferSettings(db);
+      }
+      const parsed = manualTransferSettingsSchema.safeParse(args.settings);
+      if (!parsed.success) {
+        throw new RareApiError(400, 'invalid_request', 'Invalid manual transfer settings.', {
+          issues: parsed.error.issues,
+        });
+      }
+      if (parsed.data.enabled && parsed.data.accounts.length === 0) {
+        throw new RareApiError(422, 'no_bank_accounts', 'Add at least one bank account before enabling.');
+      }
+      return saveManualTransferSettings(db, parsed.data);
+    }
+
     case 'rare_replay_delivery': {
       const delivery = await replayDelivery(env, db, String(args.delivery_id ?? ''), fetchFn);
       return {
@@ -432,8 +524,13 @@ async function executeMcpTool(
         fetchFn,
       });
 
+      const bankTransfer = describeBankTransferMethod(
+        await getAppManualTransferConfig(db, appRow),
+        amount,
+      );
+
       const enabledTabs: Array<{
-        method: 'qris' | 'va' | 'card';
+        method: 'qris' | 'va' | 'card' | 'bank_transfer';
         label: string;
         ux: string;
         provider: string;
@@ -465,6 +562,15 @@ async function executeMcpTool(
           label: 'Kartu Kredit',
           ux: 'redirect',
           provider: snapshot.methods.card.provider,
+        });
+      }
+      if (bankTransfer.available) {
+        enabledTabs.push({
+          method: 'bank_transfer',
+          label: 'Transfer Bank',
+          ux: 'native_manual_transfer',
+          provider: 'manual',
+          banks: bankTransfer.accounts.map((a) => ({ code: a.bank, label: a.bank_name })),
         });
       }
 
@@ -553,6 +659,17 @@ async function executeMcpTool(
                 'Exact total amount copy button + expiry countdown',
                 'Collapsible ATM / Mobile Banking transfer steps',
                 'Status polling GET /v1/payments/:id until status === "paid"',
+              ],
+            },
+            {
+              id: 'pay_manual_transfer',
+              show_when: 'payment.display_mode === "native_manual_transfer" && payment.bank_transfer',
+              sections: [
+                'Exact amount to transfer (payment.bank_transfer.transfer_amount) shown large in tabular numerals, with the unique code digits highlighted and a copy button; explain the last digits must match exactly',
+                'One card per destination account in payment.bank_transfer.accounts: bank_name, copyable account_number, account_name',
+                'Expiry countdown to payment.expires_at',
+                '"Saya sudah transfer" button -> POST /v1/payments/:id/claim (optional proof_url the app uploaded, payer_note); afterwards show "Menunggu konfirmasi" while polling GET /v1/payments/:id',
+                'Copy that sets expectations: confirmation is manual and can take a while outside business hours',
               ],
             },
             {
