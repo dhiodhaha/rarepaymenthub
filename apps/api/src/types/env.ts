@@ -52,6 +52,8 @@ export interface CustomerInput {
   phone?: string;
 }
 
+export type PaymentDisplayMode = 'native_qr' | 'native_va' | 'redirect';
+
 export interface NormalizedPayment {
   id: string;
   object: 'payment';
@@ -61,6 +63,8 @@ export interface NormalizedPayment {
   provider_payment_id: string;
   reference: string;
   method: PaymentMethod;
+  display_mode: PaymentDisplayMode;
+  checkout_url: string | null;
   status: PaymentStatus;
   paid_late: boolean;
   currency: 'IDR';
@@ -96,6 +100,7 @@ export interface MethodAvailabilityItem {
   code: string;
   label: string;
   provider: ProviderName;
+  ux: PaymentDisplayMode;
   available: boolean;
   unavailable_reason: string | null;
   min_amount: number;

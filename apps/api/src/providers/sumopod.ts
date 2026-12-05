@@ -189,6 +189,7 @@ export const sumopodAdapter: ProviderAdapter = {
         code: 'qris',
         label: 'QRIS',
         provider: 'sumopod',
+        ux: 'redirect',
         available: configured && !outOfRange,
         unavailable_reason: !configured
           ? 'provider_not_configured'
@@ -207,6 +208,7 @@ export const sumopodAdapter: ProviderAdapter = {
         code: bank,
         label: VA_BANK_LABELS[bank],
         provider: 'sumopod',
+        ux: 'native_va',
         available: false,
         unavailable_reason: 'provider_unsupported',
         min_amount: 10_000,
@@ -221,6 +223,7 @@ export const sumopodAdapter: ProviderAdapter = {
         code: 'card',
         label: 'Kartu Kredit',
         provider: 'sumopod',
+        ux: 'redirect',
         available: false,
         unavailable_reason: 'provider_unsupported',
         min_amount: 10_000,

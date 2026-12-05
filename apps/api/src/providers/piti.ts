@@ -172,6 +172,7 @@ function unconfiguredSnapshot(reason: string): ProviderMethodsSnapshot {
       code: 'qris',
       label: 'QRIS',
       provider: 'piti',
+      ux: 'native_qr',
       available: false,
       unavailable_reason: reason,
       min_amount: 1000,
@@ -186,6 +187,7 @@ function unconfiguredSnapshot(reason: string): ProviderMethodsSnapshot {
       code: bank,
       label: VA_BANK_LABELS[bank],
       provider: 'piti',
+      ux: 'native_va',
       available: false,
       unavailable_reason: reason,
       min_amount: 10_000,
@@ -200,6 +202,7 @@ function unconfiguredSnapshot(reason: string): ProviderMethodsSnapshot {
       code: 'card',
       label: 'Kartu Kredit',
       provider: 'piti',
+      ux: 'redirect',
       available: false,
       unavailable_reason: reason,
       min_amount: 10_000,
@@ -250,6 +253,7 @@ function parsePitiMethodsResponse(
     code: 'qris',
     label: 'QRIS',
     provider: 'piti',
+    ux: 'native_qr',
     available: qrisAvailable && !qrisOutOfRange,
     unavailable_reason: qrisOutOfRange
       ? 'amount_out_of_range'
@@ -296,6 +300,7 @@ function parsePitiMethodsResponse(
       code: bank,
       label: String(entry?.bank_name ?? entry?.name ?? VA_BANK_LABELS[bank]),
       provider: 'piti',
+      ux: 'native_va',
       available: baseAvailable && !outOfRange,
       unavailable_reason: outOfRange
         ? 'amount_out_of_range'
@@ -333,6 +338,7 @@ function parsePitiMethodsResponse(
     code: 'card',
     label: 'Kartu Kredit',
     provider: 'piti',
+    ux: 'redirect',
     available: cardBaseAvailable && !cardOutOfRange,
     unavailable_reason: cardOutOfRange
       ? 'amount_out_of_range'

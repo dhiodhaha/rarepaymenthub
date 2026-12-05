@@ -27,6 +27,13 @@ export function serializePayment(row: PaymentRow): NormalizedPayment {
     }
   }
 
+  const checkoutUrl = row.providerCheckoutUrl ?? row.cardUrl ?? null;
+  const displayMode = row.qrisContent
+    ? 'native_qr'
+    : row.vaNumber
+      ? 'native_va'
+      : 'redirect';
+
   return {
     id: row.id,
     object: 'payment',
@@ -36,6 +43,8 @@ export function serializePayment(row: PaymentRow): NormalizedPayment {
     provider_payment_id: row.providerPaymentId,
     reference: row.reference,
     method: row.method,
+    display_mode: displayMode,
+    checkout_url: checkoutUrl,
     status: row.status,
     paid_late: Boolean(row.paidLate),
     currency: 'IDR',

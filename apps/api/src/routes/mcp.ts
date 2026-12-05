@@ -73,7 +73,7 @@ const MCP_TOOLS: McpToolDef[] = [
   {
     name: 'rare_check_methods',
     description:
-      'Probe real-time payment method availability (QRIS, VA 8 banks, Credit Card) and fees for a project.',
+      'Probe real-time payment method availability (QRIS, VA 8 banks, Credit Card), ux mode (native_qr / native_va / redirect), and fees for a project.',
     inputSchema: {
       type: 'object',
       required: ['app_id_or_slug'],
@@ -81,6 +81,21 @@ const MCP_TOOLS: McpToolDef[] = [
         app_id_or_slug: { type: 'string', description: 'Project ID or slug' },
         mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
         amount: { type: 'integer', description: 'Amount in IDR (default 150000)', default: 150000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_get_checkout_blueprint',
+    description:
+      'Return a dynamic, brand-agnostic checkout wireframe blueprint tailored to the project’s currently active payment methods and display modes (native_qr, native_va, redirect via checkout_url) so AI builds future-proof checkout UI that automatically adapts when switching providers.',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug'],
+      properties: {
+        app_id_or_slug: { type: 'string', description: 'Project ID or slug' },
+        mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
+        amount: { type: 'integer', description: 'Sample amount in IDR (default 99000)', default: 99000 },
       },
       additionalProperties: false,
     },
@@ -398,6 +413,116 @@ async function executeMcpTool(
         attempts: delivery.attempts,
         duration_ms: delivery.durationMs,
         error_message: delivery.errorMessage,
+      };
+    }
+
+    case 'rare_get_checkout_blueprint': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const mode: PaymentMode = args.mode === 'live' ? 'live' : 'test';
+      const amount = Number(args.amount ?? 99_000);
+      const snapshot = await resolveAvailableMethods({
+        env,
+        app: {
+          defaultProvider: appRow.defaultProvider,
+          allowPitiVaFallback: Boolean(appRow.allowPitiVaFallback),
+        },
+        mode,
+        amount,
+        fetchFn,
+      });
+
+      const enabledTabs: Array<{
+        method: 'qris' | 'va' | 'card';
+        label: string;
+        ux: string;
+        provider: string;
+        banks?: Array<{ code: string; label: string }>;
+      }> = [];
+
+      if (snapshot.methods.qris.available) {
+        enabledTabs.push({
+          method: 'qris',
+          label: 'QRIS',
+          ux: snapshot.methods.qris.ux,
+          provider: snapshot.methods.qris.provider,
+        });
+      }
+      if (snapshot.methods.va.available) {
+        enabledTabs.push({
+          method: 'va',
+          label: 'Virtual Account',
+          ux: 'native_va',
+          provider: snapshot.methods.va.provider,
+          banks: snapshot.methods.va.banks
+            .filter((b) => b.available)
+            .map((b) => ({ code: b.code, label: b.label })),
+        });
+      }
+      if (snapshot.methods.card.available) {
+        enabledTabs.push({
+          method: 'card',
+          label: 'Kartu Kredit',
+          ux: 'redirect',
+          provider: snapshot.methods.card.provider,
+        });
+      }
+
+      return {
+        project: { id: appRow.id, slug: appRow.slug, name: appRow.name },
+        active_provider: appRow.defaultProvider,
+        mode,
+        enabled_methods: enabledTabs,
+        wireframe: {
+          principle:
+            'Style 100% with the host app design system & tokens. Drive method tabs dynamically from GET /v1/methods and render the payment screen from payment.display_mode so switching providers in Rare Admin never requires app code changes.',
+          states: [
+            {
+              id: 'select_method',
+              show_when: 'enabled_methods.length > 1 (skip straight to create payment if only 1 method)',
+              sections: [
+                'Order summary (item title, amount in IDR, reference)',
+                'Dynamic method selector tabs built from GET /v1/methods (QRIS / Virtual Account bank grid / Card)',
+                'Primary CTA button ("Bayar Sekarang" / "Lanjut Pembayaran")',
+              ],
+            },
+            {
+              id: 'pay_native_qr',
+              show_when: 'payment.display_mode === "native_qr" && payment.qris?.content',
+              sections: [
+                'In-app QR code rendered client-side from payment.qris.content (e.g. qrcode / react-qr-code)',
+                'Amount in tabular numerals + countdown timer to payment.qris.expires_at',
+                'Refresh QR button (POST /v1/payments/:id/refresh-qris) when payment.qris.refreshable === true',
+                'Status pill polling GET /v1/payments/:id every 3-5s + manual "Saya sudah bayar" check',
+              ],
+            },
+            {
+              id: 'pay_native_va',
+              show_when: 'payment.display_mode === "native_va" && payment.va?.number',
+              sections: [
+                'Bank badge (payment.va.bank_name) + large copyable VA number (payment.va.number)',
+                'Exact total amount copy button + expiry countdown',
+                'Collapsible ATM / Mobile Banking transfer steps',
+                'Status polling GET /v1/payments/:id until status === "paid"',
+              ],
+            },
+            {
+              id: 'pay_redirect',
+              show_when: 'payment.display_mode === "redirect" && payment.checkout_url',
+              sections: [
+                'Branded waiting card in host app ("Selesaikan pembayaran di halaman pembayaran")',
+                'Primary CTA opening payment.checkout_url (or direct window.location redirect if dedicated checkout flow)',
+                'Fallback link + "Cek status pembayaran" button polling GET /v1/payments/:id',
+              ],
+            },
+            {
+              id: 'paid_confirmation',
+              show_when: 'payment.status === "paid" (always fulfilled via verified X-Rare-Signature webhook on server)',
+              sections: [
+                'Success confirmation in host app brand + receipt summary + CTA back to dashboard',
+              ],
+            },
+          ],
+        },
       };
     }
 
