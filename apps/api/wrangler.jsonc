@@ -23,7 +23,7 @@
     {
       "binding": "DB",
       "database_name": "rare-pay-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "8c9f8823-aa05-4baa-bece-5a7e717dc13a",
       "migrations_dir": "migrations"
     }
   ],
@@ -40,7 +40,7 @@
         "max_batch_size": 10,
         "max_batch_timeout": 5,
         "max_retries": 6,
-        "dead_letter_queue": "rare-webhook-dlq"
+        "dead_letter_queue": "rare-webhook-deliveries-dlq"
       }
     ]
   },
