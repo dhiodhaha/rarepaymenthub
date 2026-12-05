@@ -242,6 +242,114 @@ export interface ProviderMethodsCheck {
   };
 }
 
+export type ProductInterval = 'one_time' | 'month' | 'year';
+
+export interface AdminProduct {
+  id: string;
+  object: 'product';
+  app_id: string;
+  lookup_key: string;
+  name: string;
+  description: string | null;
+  price: number;
+  currency: 'IDR';
+  interval: ProductInterval;
+  interval_count: number;
+  active: boolean;
+  metadata: Record<string, string> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProductInput {
+  lookup_key: string;
+  name: string;
+  description?: string | null;
+  price: number;
+  interval: ProductInterval;
+  interval_count: number;
+  active?: boolean;
+}
+
+/** Interval and lookup_key can't change after creation. */
+export type ProductUpdate = Partial<{
+  name: string;
+  description: string | null;
+  price: number;
+  active: boolean;
+  metadata: Record<string, string> | null;
+}>;
+
+export type CouponDuration = 'once' | 'forever';
+
+export interface AdminCoupon {
+  id: string;
+  object: 'coupon';
+  app_id: string;
+  code: string;
+  percent_off: number | null;
+  amount_off: number | null;
+  duration: CouponDuration;
+  product_ids: string[] | null;
+  max_redemptions: number | null;
+  redeemed_count: number;
+  expires_at: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CouponInput {
+  code: string;
+  percent_off?: number | null;
+  amount_off?: number | null;
+  duration: CouponDuration;
+  product_ids?: string[] | null;
+  max_redemptions?: number | null;
+  expires_at?: string | null;
+  active?: boolean;
+}
+
+export type CouponUpdate = Partial<{
+  active: boolean;
+  max_redemptions: number | null;
+  expires_at: string | null;
+}>;
+
+export type SubscriptionStatus = 'incomplete' | 'active' | 'past_due' | 'canceled' | 'expired';
+
+export interface Subscription {
+  id: string;
+  object: 'subscription';
+  app_id: string;
+  mode: PaymentMode;
+  status: SubscriptionStatus;
+  product_id: string;
+  product: AdminProduct | null;
+  customer_ref: string | null;
+  customer: { name?: string; email?: string; phone?: string } | null;
+  coupon_id: string | null;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  cancel_at_period_end: boolean;
+  canceled_at: string | null;
+  latest_payment_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminSubscription extends Subscription {
+  app_name: string;
+}
+
+export interface MaintenanceReport {
+  due: number;
+  past_due: number;
+  expired: number;
+  canceled: number;
+  abandoned: number;
+}
+
 const STORAGE_KEY = 'rare_pay_admin_token';
 
 export function getStoredAdminToken(): string {
@@ -407,6 +515,62 @@ export class AdminClient {
 
   setupTelegram() {
     return this.request<{ ok: boolean; webhook_url: string }>('/admin/api/telegram/setup', {
+      method: 'POST',
+    });
+  }
+
+  listProducts(appId: string) {
+    return this.request<{ data: AdminProduct[] }>(`/admin/api/apps/${appId}/products`);
+  }
+
+  createProduct(appId: string, payload: ProductInput) {
+    return this.request<{ data: AdminProduct }>(`/admin/api/apps/${appId}/products`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateProduct(id: string, payload: ProductUpdate) {
+    return this.request<{ data: AdminProduct }>(`/admin/api/products/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listCoupons(appId: string) {
+    return this.request<{ data: AdminCoupon[] }>(`/admin/api/apps/${appId}/coupons`);
+  }
+
+  createCoupon(appId: string, payload: CouponInput) {
+    return this.request<{ data: AdminCoupon }>(`/admin/api/apps/${appId}/coupons`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateCoupon(id: string, payload: CouponUpdate) {
+    return this.request<{ data: AdminCoupon }>(`/admin/api/coupons/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listSubscriptions(params: { mode: PaymentMode; app_id?: string; status?: string }) {
+    const qs = new URLSearchParams({ mode: params.mode });
+    if (params.app_id) qs.set('app_id', params.app_id);
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    return this.request<{ data: AdminSubscription[] }>(`/admin/api/subscriptions?${qs.toString()}`);
+  }
+
+  cancelSubscription(id: string, atPeriodEnd: boolean) {
+    return this.request<{ data: Subscription }>(`/admin/api/subscriptions/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ at_period_end: atPeriodEnd }),
+    });
+  }
+
+  runSubscriptionMaintenance() {
+    return this.request<{ data: MaintenanceReport }>('/admin/api/subscriptions/maintenance', {
       method: 'POST',
     });
   }

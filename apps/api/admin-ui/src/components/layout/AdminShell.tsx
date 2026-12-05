@@ -6,9 +6,11 @@ import {
   FolderKanban,
   LayoutGrid,
   LogOut,
+  Package,
   PanelLeft,
   Plus,
   RefreshCw,
+  Repeat,
   Search,
   Server,
   Webhook,
@@ -19,7 +21,15 @@ import { cn } from '../../lib/cn';
 import { RareMark } from '../ui/RareMark';
 import { HUB_HOST } from '../../lib/api';
 
-export type AdminTab = 'overview' | 'projects' | 'transactions' | 'webhooks' | 'providers' | 'guide';
+export type AdminTab =
+  | 'overview'
+  | 'projects'
+  | 'transactions'
+  | 'catalog'
+  | 'subscriptions'
+  | 'webhooks'
+  | 'providers'
+  | 'guide';
 
 export interface AdminShellProps {
   activeTab: AdminTab;
@@ -46,6 +56,8 @@ const TAB_LABELS: Record<AdminTab, string> = {
   overview: 'Overview',
   projects: 'Projects',
   transactions: 'Transactions',
+  catalog: 'Catalog',
+  subscriptions: 'Subscriptions',
   webhooks: 'Webhooks',
   providers: 'Providers',
   guide: 'Guide & MCP',
@@ -132,6 +144,18 @@ export function AdminShell({
               onClick={() => onSelectTab('transactions')}
               icon={<ArrowLeftRight className="h-[15px] w-[15px]" strokeWidth={1.6} />}
               label="Transactions"
+            />
+            <NavItem
+              active={activeTab === 'catalog'}
+              onClick={() => onSelectTab('catalog')}
+              icon={<Package className="h-[15px] w-[15px]" strokeWidth={1.6} />}
+              label="Catalog"
+            />
+            <NavItem
+              active={activeTab === 'subscriptions'}
+              onClick={() => onSelectTab('subscriptions')}
+              icon={<Repeat className="h-[15px] w-[15px]" strokeWidth={1.6} />}
+              label="Subscriptions"
             />
             <NavItem
               active={activeTab === 'webhooks'}

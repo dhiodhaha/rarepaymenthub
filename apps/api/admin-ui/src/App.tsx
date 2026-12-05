@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminShell, type AdminTab } from './components/layout/AdminShell';
 import { AuthGate } from './components/sections/AuthGate';
+import { CatalogView } from './components/sections/CatalogView';
+import { SubscriptionsView } from './components/sections/SubscriptionsView';
 import { GuideView } from './components/sections/GuideView';
 import { OverviewView } from './components/sections/OverviewView';
 import { ProjectsView } from './components/sections/ProjectsView';
@@ -167,6 +169,15 @@ export function App() {
           searchQuery={globalSearch}
           refreshNonce={refreshNonce}
           onMutated={handleRefresh}
+        />
+      )}
+      {activeTab === 'catalog' && <CatalogView client={client} apps={apps} />}
+      {activeTab === 'subscriptions' && (
+        <SubscriptionsView
+          client={client}
+          apps={apps}
+          mode={mode}
+          refreshNonce={refreshNonce}
         />
       )}
       {activeTab === 'webhooks' && (
