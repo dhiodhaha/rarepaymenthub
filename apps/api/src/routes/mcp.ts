@@ -474,7 +474,56 @@ async function executeMcpTool(
         enabled_methods: enabledTabs,
         wireframe: {
           principle:
-            'Style 100% with the host app design system & tokens. Drive method tabs dynamically from GET /v1/methods and render the payment screen from payment.display_mode so switching providers in Rare Admin never requires app code changes.',
+            'Present `layout_options` to the user so they can pick a wireframe archetype first, then implement it 100% with the host app design system & tokens. Drive method tabs dynamically from GET /v1/methods and render the payment screen from payment.display_mode so switching providers in Rare Admin never requires app code changes.',
+          layout_options: [
+            {
+              id: 'split_modal',
+              name: '2-Column Upgrade Modal',
+              reference: 'Jasper-style wide SaaS upgrade dialog',
+              best_for: 'In-app SaaS plan upgrades (keep user on /dashboard/plan without page navigation)',
+              structure: {
+                container: 'Centered wide dialog (max-w-3xl, responsive stack on mobile)',
+                left_column: 'Payment method selector cards (QRIS / VA / Card) + active payment body (native QR, VA copy box, or redirect launch card)',
+                right_column: 'Plan summary, billing interval badge, itemized subtotal/fee/total (tabular-nums), and primary CTA',
+              },
+            },
+            {
+              id: 'split_page',
+              name: '50/50 Dedicated Checkout Page',
+              reference: 'Contra / Upwork-style full-page invoice checkout',
+              best_for: 'Standalone /checkout/:orderId routes, invoices, and shareable payment links',
+              structure: {
+                container: 'Full-viewport 2-column split (tinted summary pane on left, clean white action pane on right)',
+                left_column: 'Host app logo + large tabular IDR total + invoice metadata & itemized deliverables',
+                right_column: 'Method picker + live payment surface (native QR + countdown / VA bank card / redirect launch) + status polling badge',
+              },
+            },
+            {
+              id: 'compact_modal',
+              name: 'Compact Focused Modal',
+              reference: 'Uniswap / Telegram-style single-column checkout sheet',
+              best_for: 'Single-method QRIS checkouts, fast top-ups, and mobile-first flows',
+              structure: {
+                container: 'Focused single-column dialog (max-w-[420px], mobile bottom sheet)',
+                sections: [
+                  'Header row: Checkout title + bold tabular IDR amount',
+                  'Inline method pills (hidden automatically when only 1 method is enabled)',
+                  'Centered payment body (QR canvas / copyable VA / redirect button) + live status indicator',
+                ],
+              },
+            },
+            {
+              id: 'pos_tile_split',
+              name: 'POS Method Tile Grid + Sticky Rail',
+              reference: 'Fresha-style cashier checkout screen',
+              best_for: 'POS / register apps, multi-item carts, and touch/tablet checkouts',
+              structure: {
+                container: 'Main workspace (2/3 width) + sticky right order summary rail (1/3 width)',
+                left_column: 'Large tap-friendly tile grid for every active method & VA bank (QRIS, VA Mandiri, VA BRI, VA BNI, Card)',
+                right_column: 'Line-item cart list, fee & total breakdown, and pinned full-width Pay CTA',
+              },
+            },
+          ],
           states: [
             {
               id: 'select_method',
