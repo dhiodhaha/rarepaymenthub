@@ -12,3 +12,6 @@ Thumbs.db
 
 # Per-deployment Cloudflare config (copy from wrangler.example.jsonc)
 apps/api/wrangler.jsonc
+
+# Local database backups
+.backups/
