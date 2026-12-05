@@ -1,0 +1,133 @@
+@layer ui-sdk;
+
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  --shadow-border:
+    0px 0px 0px 1px oklch(0 0 0 / 0.07),
+    0px 1px 2px -1px oklch(0 0 0 / 0.06),
+    0px 2px 4px 0px oklch(0 0 0 / 0.04);
+  --shadow-border-hover:
+    0px 0px 0px 1px oklch(0 0 0 / 0.11),
+    0px 1px 2px -1px oklch(0 0 0 / 0.09),
+    0px 2px 4px 0px oklch(0 0 0 / 0.06);
+  --shadow-popover:
+    0px 0px 0px 1px oklch(0 0 0 / 0.07),
+    0px 16px 40px -10px oklch(0 0 0 / 0.16),
+    0px 4px 12px -2px oklch(0 0 0 / 0.06);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    letter-spacing: -0.006em;
+    color: #0f1117;
+    background-color: #ffffff;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+}
+
+.rare-surface-btn {
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-border);
+}
+
+@media (hover: hover) {
+  .rare-surface-btn:hover {
+    box-shadow: var(--shadow-border-hover);
+  }
+}
+
+.rare-primary-btn {
+  border: 1px solid transparent;
+  box-shadow:
+    0px 1px 2px oklch(0 0 0 / 0.14),
+    inset 0px 1px 0px oklch(1 0 0 / 0.12);
+}
+
+.rare-popover {
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-popover);
+  overscroll-behavior: contain;
+}
+
+.rare-input-field {
+  border: 1px solid #dcdfe7;
+  box-shadow: 0px 1px 2px oklch(0 0 0 / 0.03);
+}
+
+.rare-input-field:focus {
+  border-color: #6248ff;
+  box-shadow: 0px 0px 0px 3px rgba(98, 72, 255, 0.15);
+}
+
+.rare-icon-swap {
+  transition-property: transform, opacity, filter;
+  transition-duration: 280ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-slot="segmented-control"] {
+  position: relative;
+  display: inline-flex;
+  isolation: isolate;
+}
+
+[data-slot="segmented-control-indicator"] {
+  position: absolute;
+  z-index: -1;
+  top: var(--segmented-control-indicator-top);
+  left: var(--segmented-control-indicator-left);
+  width: var(--segmented-control-indicator-width);
+  height: var(--segmented-control-indicator-height);
+  transition-property: top, left, width, height;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-slot="segmented-control-indicator"]:not([data-visible]) {
+  opacity: 0;
+}
+
+[data-slot="segmented-control-indicator"][data-activation-direction="none"] {
+  transition: none;
+}
+
+@keyframes rare-dialog-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translate(-50%, calc(-50% + 10px)) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rare-icon-swap,
+  [data-slot="segmented-control-indicator"] {
+    transition-duration: 100ms;
+  }
+}

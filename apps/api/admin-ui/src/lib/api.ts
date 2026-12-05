@@ -1,0 +1,344 @@
+export type PaymentMode = 'test' | 'live';
+export type ProviderName = 'piti' | 'sumopod';
+export type ConnectionState =
+  | 'connected_live'
+  | 'sandbox_ready'
+  | 'webhook_error'
+  | 'pending_setup';
+
+export interface AdminSession {
+  authenticated: boolean;
+  method: 'cf_access' | 'admin_token';
+  email: string | null;
+  encryption_enabled: boolean;
+  cf_access_enabled: boolean;
+}
+
+export interface OneTimeSecrets {
+  test_api_key?: string;
+  live_api_key?: string;
+  webhook_secret?: string;
+}
+
+export interface AdminApp {
+  id: string;
+  slug: string;
+  name: string;
+  app_url: string | null;
+  detected_stack: string | null;
+  default_provider: ProviderName;
+  allow_piti_va_fallback: boolean;
+  webhook_url: string | null;
+  enabled: boolean;
+  connection_state: ConnectionState;
+  test_api_key_hint: string;
+  live_api_key_hint: string;
+  webhook_secret_hint: string;
+  last_api_call_at: string | null;
+  last_mode_seen: PaymentMode | null;
+  last_webhook_ok_at: string | null;
+  last_webhook_status: number | null;
+  last_webhook_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminPayment {
+  id: string;
+  app_id: string;
+  app_name: string;
+  app_slug: string;
+  mode: PaymentMode;
+  provider: ProviderName;
+  provider_payment_id: string;
+  reference: string;
+  method: 'qris' | 'va' | 'card';
+  status: 'pending' | 'paid' | 'expired' | 'failed' | 'refunded';
+  paid_late: boolean;
+  amount: number;
+  fee: number;
+  total: number;
+  net: number;
+  fee_payer: 'merchant' | 'customer';
+  description: string | null;
+  customer: { name?: string; email?: string; phone?: string } | null;
+  qris: { content: string; expires_at: string | null; refreshable: boolean } | null;
+  va: { bank: string; bank_name: string; number: string } | null;
+  card: { checkout_url: string } | null;
+  expires_at: string | null;
+  paid_at: string | null;
+  created_at: string;
+}
+
+export interface AdminDelivery {
+  id: string;
+  app_id: string;
+  app_name: string;
+  payment_id: string | null;
+  mode: PaymentMode;
+  event_id: string;
+  event_type: string;
+  target_url: string;
+  payload_json: string;
+  status: 'queued' | 'succeeded' | 'failed';
+  attempts: number;
+  http_status: number | null;
+  response_body: string | null;
+  error_message: string | null;
+  duration_ms: number | null;
+  created_at: string;
+  last_attempt_at: string | null;
+  delivered_at: string | null;
+}
+
+export interface AdminOverview {
+  mode: PaymentMode;
+  stats: {
+    total_apps: number;
+    connected_apps: number;
+    volume_idr: number;
+    net_idr: number;
+    failed_deliveries: number;
+    payments: {
+      all: number;
+      paid: number;
+      pending: number;
+      expired: number;
+      failed: number;
+      refunded: number;
+    };
+  };
+  analytics?: {
+    series: Array<{ date: string; label: string; count: number; volume_idr: number }>;
+    hourly_events: number[];
+    by_project: Array<{
+      id: string;
+      name: string;
+      slug: string;
+      provider: ProviderName;
+      count: number;
+      volume_idr: number;
+      paid_count: number;
+    }>;
+    by_provider: Array<{ code: string; label: string; count: number; volume_idr: number }>;
+    by_method: Array<{ code: string; label: string; count: number; volume_idr: number }>;
+  };
+  providers: {
+    piti: {
+      test_configured: boolean;
+      live_configured: boolean;
+      test_webhook_secret_configured: boolean;
+      live_webhook_secret_configured: boolean;
+      inbound_webhook_test: string;
+      inbound_webhook_live: string;
+    };
+    sumopod: {
+      sandbox_configured: boolean;
+      live_configured: boolean;
+      sandbox_webhook_configured: boolean;
+      live_webhook_configured: boolean;
+      inbound_webhook_sandbox: string;
+      inbound_webhook_live: string;
+    };
+  };
+}
+
+export interface MethodAvailabilityItem {
+  method: 'qris' | 'va' | 'card';
+  code: string;
+  label: string;
+  provider: ProviderName;
+  available: boolean;
+  unavailable_reason: string | null;
+  min_amount: number;
+  max_amount: number | null;
+  fee: number | null;
+  total: number | null;
+  net: number | null;
+  fee_payer: 'merchant' | 'customer';
+}
+
+export interface ProviderMethodsCheck {
+  mode: PaymentMode;
+  amount: number | null;
+  default_provider: ProviderName;
+  allow_piti_va_fallback: boolean;
+  methods: {
+    qris: MethodAvailabilityItem;
+    va: {
+      available: boolean;
+      unavailable_reason: string | null;
+      provider: ProviderName;
+      banks: MethodAvailabilityItem[];
+    };
+    card: MethodAvailabilityItem;
+  };
+}
+
+const STORAGE_KEY = 'rare_pay_admin_token';
+
+export function getStoredAdminToken(): string {
+  try {
+    return localStorage.getItem(STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredAdminToken(token: string) {
+  try {
+    if (token) localStorage.setItem(STORAGE_KEY, token);
+    else localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export class AdminClient {
+  constructor(private readonly token: string = '') {}
+
+  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...((init?.headers as Record<string, string> | undefined) ?? {}),
+    };
+    if (this.token) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+
+    const res = await fetch(path, {
+      ...init,
+      credentials: 'same-origin',
+      headers,
+    });
+    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      const errObj =
+        json.error && typeof json.error === 'object'
+          ? (json.error as Record<string, unknown>)
+          : {};
+      const message = String(errObj.message ?? `Request failed (${res.status})`);
+      throw new Error(message);
+    }
+    return json as T;
+  }
+
+  getSession() {
+    return this.request<AdminSession>('/admin/api/session');
+  }
+
+  getOverview(mode: PaymentMode) {
+    return this.request<AdminOverview>(`/admin/api/overview?mode=${mode}`);
+  }
+
+  listApps() {
+    return this.request<{ data: AdminApp[] }>('/admin/api/apps');
+  }
+
+  createApp(payload: {
+    name: string;
+    slug?: string;
+    app_url?: string;
+    webhook_url?: string;
+    default_provider: ProviderName;
+    allow_piti_va_fallback: boolean;
+  }) {
+    return this.request<{ data: AdminApp; one_time_secrets: OneTimeSecrets }>('/admin/api/apps', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateApp(
+    id: string,
+    payload: Partial<{
+      name: string;
+      app_url: string | null;
+      webhook_url: string | null;
+      default_provider: ProviderName;
+      allow_piti_va_fallback: boolean;
+      enabled: boolean;
+    }>,
+  ) {
+    return this.request<{ data: AdminApp }>(`/admin/api/apps/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  rotateAppKey(id: string, target: 'test' | 'live' | 'webhook') {
+    return this.request<{ data: AdminApp; one_time_secrets: OneTimeSecrets }>(
+      `/admin/api/apps/${id}/rotate-keys`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ target }),
+      },
+    );
+  }
+
+  testAppWebhook(id: string, mode: PaymentMode) {
+    return this.request<{ data: AdminDelivery }>(
+      `/admin/api/apps/${id}/test-webhook?mode=${mode}`,
+      { method: 'POST' },
+    );
+  }
+
+  deleteApp(id: string) {
+    return this.request<{ deleted: boolean }>(`/admin/api/apps/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  listPayments(params: {
+    mode: PaymentMode;
+    status?: string;
+    app_id?: string;
+    provider?: string;
+    q?: string;
+  }) {
+    const qs = new URLSearchParams({ mode: params.mode });
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    if (params.app_id) qs.set('app_id', params.app_id);
+    if (params.provider) qs.set('provider', params.provider);
+    if (params.q) qs.set('q', params.q);
+    return this.request<{
+      counts: AdminOverview['stats']['payments'];
+      data: AdminPayment[];
+    }>(`/admin/api/payments?${qs.toString()}`);
+  }
+
+  simulatePayment(id: string, outcome: 'paid' | 'expired' | 'failed' = 'paid') {
+    return this.request<{ data: AdminPayment }>(`/admin/api/payments/${id}/simulate`, {
+      method: 'POST',
+      body: JSON.stringify({ outcome }),
+    });
+  }
+
+  listDeliveries(params: { mode: PaymentMode; app_id?: string; errors_only?: boolean }) {
+    const qs = new URLSearchParams({ mode: params.mode });
+    if (params.app_id) qs.set('app_id', params.app_id);
+    if (params.errors_only) qs.set('errors_only', '1');
+    return this.request<{ data: AdminDelivery[] }>(`/admin/api/deliveries?${qs.toString()}`);
+  }
+
+  replayDelivery(id: string) {
+    return this.request<{ data: AdminDelivery }>(`/admin/api/deliveries/${id}/replay`, {
+      method: 'POST',
+    });
+  }
+
+  checkProviderMethods(params: {
+    mode: PaymentMode;
+    provider: ProviderName;
+    amount: number;
+    allow_va_fallback: boolean;
+  }) {
+    const qs = new URLSearchParams({
+      mode: params.mode,
+      provider: params.provider,
+      amount: String(params.amount),
+      allow_va_fallback: params.allow_va_fallback ? '1' : '0',
+    });
+    return this.request<ProviderMethodsCheck>(`/admin/api/providers/methods?${qs.toString()}`);
+  }
+}

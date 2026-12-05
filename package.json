@@ -1,0 +1,16 @@
+{
+  "name": "buildwithrare",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "bun --filter @rare/api dev",
+    "dev:admin": "bun --filter @rare/api dev:admin",
+    "dev:web": "bun --filter @rare/web dev",
+    "build:api": "bun --filter @rare/api build",
+    "build:web": "bun --filter @rare/web build",
+    "test": "bun --filter @rare/api test",
+    "typecheck": "bun --filter @rare/api typecheck && bun --filter @rare/web typecheck"
+  }
+}

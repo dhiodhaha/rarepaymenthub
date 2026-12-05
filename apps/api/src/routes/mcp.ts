@@ -1,0 +1,495 @@
+import { and, desc, eq } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { createDb } from '../db/client';
+import { apps, payments, webhookDeliveries, type AppRow } from '../db/schema';
+import { encryptSecret, sha256Hex } from '../lib/crypto';
+import { RareApiError } from '../lib/errors';
+import { createAppKeys, createPrefixedId, maskSecret } from '../lib/id';
+import {
+  createAdminAuthMiddleware,
+  type AdminAuthVariables,
+} from '../middleware/admin-auth';
+import { resolveAvailableMethods } from '../providers/router';
+import type { FetchLike } from '../providers/types';
+import { serializePayment, simulatePaymentOutcome } from '../services/payments';
+import { replayDelivery, sendTestWebhook } from '../services/webhooks';
+import type { Env, PaymentMode, ProviderName } from '../types/env';
+import { deriveConnectionState } from './admin';
+
+interface JsonRpcRequest {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+}
+
+interface McpToolDef {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+const MCP_TOOLS: McpToolDef[] = [
+  {
+    name: 'rare_list_projects',
+    description:
+      'List all projects registered in Rare Payment Hub with connection status, active provider (piti/sumopod), VA fallback setting, and webhook health.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'rare_create_project',
+    description:
+      'Register a new project in Rare Payment Hub and return its one-time rare_test_, rare_live_, and whsec_ credentials plus a ready-to-paste .env block.',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        name: { type: 'string', description: 'Display name of the project (e.g. Undangan Digital)' },
+        slug: { type: 'string', description: 'Optional lowercase slug (auto-generated if omitted)' },
+        app_url: { type: 'string', description: 'Optional public URL of the project' },
+        webhook_url: { type: 'string', description: 'Optional webhook receiver URL' },
+        default_provider: { type: 'string', enum: ['piti', 'sumopod'], default: 'piti' },
+        allow_piti_va_fallback: { type: 'boolean', default: true },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_switch_provider',
+    description:
+      'Switch a project between Piti and Sumopod instantly (zero redeploy), or update its VA fallback and webhook_url.',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug'],
+      properties: {
+        app_id_or_slug: { type: 'string', description: 'Project ID (app_...) or slug' },
+        default_provider: { type: 'string', enum: ['piti', 'sumopod'] },
+        allow_piti_va_fallback: { type: 'boolean' },
+        webhook_url: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_check_methods',
+    description:
+      'Probe real-time payment method availability (QRIS, VA 8 banks, Credit Card) and fees for a project.',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug'],
+      properties: {
+        app_id_or_slug: { type: 'string', description: 'Project ID or slug' },
+        mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
+        amount: { type: 'integer', description: 'Amount in IDR (default 150000)', default: 150000 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_test_webhook',
+    description:
+      'Send a signed webhook.test event (X-Rare-Signature) to a project webhook_url and return HTTP status, latency, and response body.',
+    inputSchema: {
+      type: 'object',
+      required: ['app_id_or_slug'],
+      properties: {
+        app_id_or_slug: { type: 'string' },
+        mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_list_payments',
+    description: 'List recent transactions across all projects or for one project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        app_id_or_slug: { type: 'string' },
+        mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
+        status: { type: 'string', enum: ['all', 'pending', 'paid', 'expired', 'failed', 'refunded'] },
+        limit: { type: 'integer', default: 20 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_simulate_payment',
+    description:
+      'Simulate a sandbox (test mode) payment transitioning to paid, expired, or failed and dispatch its signed outbound webhook.',
+    inputSchema: {
+      type: 'object',
+      required: ['payment_id'],
+      properties: {
+        payment_id: { type: 'string' },
+        outcome: { type: 'string', enum: ['paid', 'expired', 'failed'], default: 'paid' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_list_deliveries',
+    description: 'Inspect recent outbound webhook delivery attempts (optionally errors_only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        app_id_or_slug: { type: 'string' },
+        mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
+        errors_only: { type: 'boolean', default: false },
+        limit: { type: 'integer', default: 20 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rare_replay_delivery',
+    description: 'Replay a specific outbound webhook delivery by delivery ID (del_...).',
+    inputSchema: {
+      type: 'object',
+      required: ['delivery_id'],
+      properties: {
+        delivery_id: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+];
+
+function slugify(input: string): string {
+  return (
+    input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || createPrefixedId('app', 6).toLowerCase()
+  );
+}
+
+async function findApp(db: ReturnType<typeof createDb>, idOrSlug: string): Promise<AppRow> {
+  const byId = await db.select().from(apps).where(eq(apps.id, idOrSlug)).get();
+  if (byId) return byId;
+  const bySlug = await db.select().from(apps).where(eq(apps.slug, idOrSlug)).get();
+  if (bySlug) return bySlug;
+  throw new RareApiError(404, 'app_not_found', `Project "${idOrSlug}" not found.`);
+}
+
+async function executeMcpTool(
+  env: Env,
+  name: string,
+  args: Record<string, unknown>,
+  fetchFn: FetchLike,
+): Promise<unknown> {
+  const db = createDb(env.DB);
+
+  switch (name) {
+    case 'rare_list_projects': {
+      const rows = await db.select().from(apps).orderBy(desc(apps.createdAt));
+      return {
+        count: rows.length,
+        projects: rows.map((a) => ({
+          id: a.id,
+          slug: a.slug,
+          name: a.name,
+          connection_state: deriveConnectionState(a),
+          default_provider: a.defaultProvider,
+          allow_piti_va_fallback: Boolean(a.allowPitiVaFallback),
+          webhook_url: a.webhookUrl,
+          detected_stack: a.detectedStack,
+          test_api_key_hint: a.testApiKeyHint,
+          live_api_key_hint: a.liveApiKeyHint,
+          last_api_call_at: a.lastApiCallAt,
+          last_webhook_error: a.lastWebhookError,
+        })),
+      };
+    }
+
+    case 'rare_create_project': {
+      const projectName = String(args.name ?? '').trim();
+      if (!projectName) throw new RareApiError(400, 'invalid_request', 'name is required.');
+      const slug = args.slug ? String(args.slug).trim() : slugify(projectName);
+      const existing = await db.select().from(apps).where(eq(apps.slug, slug)).get();
+      if (existing) throw new RareApiError(409, 'slug_taken', `Slug "${slug}" already exists.`);
+
+      const masterKey = env.ENCRYPTION_KEY?.trim() || env.ADMIN_TOKEN?.trim();
+      if (!masterKey) throw new RareApiError(503, 'encryption_key_missing', 'ENCRYPTION_KEY missing.');
+
+      const now = new Date().toISOString();
+      const id = createPrefixedId('app');
+      const keys = createAppKeys();
+      const [testHash, liveHash, webhookSecretEnc] = await Promise.all([
+        sha256Hex(keys.testApiKey),
+        sha256Hex(keys.liveApiKey),
+        encryptSecret(keys.webhookSecret, masterKey),
+      ]);
+
+      const provider: ProviderName = args.default_provider === 'sumopod' ? 'sumopod' : 'piti';
+      const fallback = args.allow_piti_va_fallback === false ? 0 : 1;
+
+      await db.insert(apps).values({
+        id,
+        slug,
+        name: projectName,
+        appUrl: args.app_url ? String(args.app_url) : null,
+        defaultProvider: provider,
+        allowPitiVaFallback: fallback,
+        testApiKeyHash: testHash,
+        testApiKeyHint: maskSecret(keys.testApiKey),
+        liveApiKeyHash: liveHash,
+        liveApiKeyHint: maskSecret(keys.liveApiKey),
+        webhookUrl: args.webhook_url ? String(args.webhook_url) : null,
+        webhookSecretEnc,
+        webhookSecretHint: maskSecret(keys.webhookSecret, 10),
+        enabled: 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const baseUrl = (env.PUBLIC_BASE_URL ?? 'https://api.buildwithrare.com').replace(/\/$/, '');
+      return {
+        id,
+        slug,
+        name: projectName,
+        default_provider: provider,
+        allow_piti_va_fallback: Boolean(fallback),
+        one_time_secrets: {
+          test_api_key: keys.testApiKey,
+          live_api_key: keys.liveApiKey,
+          webhook_secret: keys.webhookSecret,
+        },
+        env_snippet: [
+          `RARE_PAY_BASE_URL=${baseUrl}`,
+          `RARE_PAY_API_KEY=${keys.testApiKey}`,
+          `RARE_PAY_WEBHOOK_SECRET=${keys.webhookSecret}`,
+        ].join('\n'),
+      };
+    }
+
+    case 'rare_switch_provider': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const updates: Partial<typeof apps.$inferInsert> = {
+        updatedAt: new Date().toISOString(),
+      };
+      if (args.default_provider === 'piti' || args.default_provider === 'sumopod') {
+        updates.defaultProvider = args.default_provider;
+      }
+      if (typeof args.allow_piti_va_fallback === 'boolean') {
+        updates.allowPitiVaFallback = args.allow_piti_va_fallback ? 1 : 0;
+      }
+      if (typeof args.webhook_url === 'string') {
+        updates.webhookUrl = args.webhook_url.trim() || null;
+        updates.lastWebhookError = null;
+      }
+      await db.update(apps).set(updates).where(eq(apps.id, appRow.id));
+      const updated = await db.select().from(apps).where(eq(apps.id, appRow.id)).get();
+      return {
+        id: updated!.id,
+        slug: updated!.slug,
+        default_provider: updated!.defaultProvider,
+        allow_piti_va_fallback: Boolean(updated!.allowPitiVaFallback),
+        webhook_url: updated!.webhookUrl,
+      };
+    }
+
+    case 'rare_check_methods': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const mode: PaymentMode = args.mode === 'live' ? 'live' : 'test';
+      const amount = typeof args.amount === 'number' && args.amount > 0 ? args.amount : 150_000;
+      return resolveAvailableMethods({
+        env,
+        app: {
+          defaultProvider: appRow.defaultProvider,
+          allowPitiVaFallback: Boolean(appRow.allowPitiVaFallback),
+        },
+        mode,
+        amount,
+        fetchFn,
+      });
+    }
+
+    case 'rare_test_webhook': {
+      const appRow = await findApp(db, String(args.app_id_or_slug ?? ''));
+      const mode: PaymentMode = args.mode === 'live' ? 'live' : 'test';
+      const delivery = await sendTestWebhook(env, db, appRow, mode, fetchFn);
+      return {
+        id: delivery.id,
+        status: delivery.status,
+        http_status: delivery.httpStatus,
+        duration_ms: delivery.durationMs,
+        target_url: delivery.targetUrl,
+        error_message: delivery.errorMessage,
+        response_body: delivery.responseBody,
+      };
+    }
+
+    case 'rare_list_payments': {
+      const mode: PaymentMode = args.mode === 'live' ? 'live' : 'test';
+      const limit = Math.min(Math.max(Number(args.limit ?? 20), 1), 100);
+      const conditions = [eq(payments.mode, mode)];
+      if (args.app_id_or_slug) {
+        const appRow = await findApp(db, String(args.app_id_or_slug));
+        conditions.push(eq(payments.appId, appRow.id));
+      }
+      if (
+        typeof args.status === 'string' &&
+        ['pending', 'paid', 'expired', 'failed', 'refunded'].includes(args.status)
+      ) {
+        conditions.push(
+          eq(payments.status, args.status as 'pending' | 'paid' | 'expired' | 'failed' | 'refunded'),
+        );
+      }
+      const rows = await db
+        .select()
+        .from(payments)
+        .where(and(...conditions))
+        .orderBy(desc(payments.createdAt))
+        .limit(limit);
+      return { count: rows.length, payments: rows.map(serializePayment) };
+    }
+
+    case 'rare_simulate_payment': {
+      const paymentId = String(args.payment_id ?? '');
+      const row = await db.select().from(payments).where(eq(payments.id, paymentId)).get();
+      if (!row) throw new RareApiError(404, 'payment_not_found', `Payment "${paymentId}" not found.`);
+      const outcome =
+        args.outcome === 'expired' || args.outcome === 'failed' ? args.outcome : 'paid';
+      return simulatePaymentOutcome(env, db, row, outcome, fetchFn);
+    }
+
+    case 'rare_list_deliveries': {
+      const mode: PaymentMode = args.mode === 'live' ? 'live' : 'test';
+      const limit = Math.min(Math.max(Number(args.limit ?? 20), 1), 100);
+      const conditions = [eq(webhookDeliveries.mode, mode)];
+      if (args.app_id_or_slug) {
+        const appRow = await findApp(db, String(args.app_id_or_slug));
+        conditions.push(eq(webhookDeliveries.appId, appRow.id));
+      }
+      if (args.errors_only === true) {
+        conditions.push(eq(webhookDeliveries.status, 'failed'));
+      }
+      const rows = await db
+        .select()
+        .from(webhookDeliveries)
+        .where(and(...conditions))
+        .orderBy(desc(webhookDeliveries.createdAt))
+        .limit(limit);
+      return {
+        count: rows.length,
+        deliveries: rows.map((d) => ({
+          id: d.id,
+          app_id: d.appId,
+          event_type: d.eventType,
+          status: d.status,
+          http_status: d.httpStatus,
+          attempts: d.attempts,
+          duration_ms: d.durationMs,
+          target_url: d.targetUrl,
+          error_message: d.errorMessage,
+          created_at: d.createdAt,
+        })),
+      };
+    }
+
+    case 'rare_replay_delivery': {
+      const delivery = await replayDelivery(env, db, String(args.delivery_id ?? ''), fetchFn);
+      return {
+        id: delivery.id,
+        status: delivery.status,
+        http_status: delivery.httpStatus,
+        attempts: delivery.attempts,
+        duration_ms: delivery.durationMs,
+        error_message: delivery.errorMessage,
+      };
+    }
+
+    default:
+      throw new RareApiError(404, 'unknown_tool', `Unknown MCP tool "${name}".`);
+  }
+}
+
+export function createMcpRouter(fetchFn: FetchLike = fetch) {
+  const router = new Hono<{ Bindings: Env; Variables: AdminAuthVariables }>();
+
+  router.use('*', createAdminAuthMiddleware(fetchFn));
+
+  router.post('/', async (c) => {
+    const rpc = (await c.req.json().catch(() => null)) as JsonRpcRequest | null;
+    if (!rpc || rpc.jsonrpc !== '2.0' || !rpc.method) {
+      return c.json(
+        { jsonrpc: '2.0', id: rpc?.id ?? null, error: { code: -32600, message: 'Invalid Request' } },
+        400,
+      );
+    }
+
+    const id = rpc.id ?? null;
+
+    if (rpc.method === 'notifications/initialized') {
+      return c.body(null, 202);
+    }
+
+    if (rpc.method === 'ping') {
+      return c.json({ jsonrpc: '2.0', id, result: {} });
+    }
+
+    if (rpc.method === 'initialize') {
+      return c.json({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: '2025-03-26',
+          capabilities: { tools: {} },
+          serverInfo: {
+            name: 'rare-payment-hub',
+            version: '1.0.0',
+          },
+        },
+      });
+    }
+
+    if (rpc.method === 'tools/list') {
+      return c.json({
+        jsonrpc: '2.0',
+        id,
+        result: { tools: MCP_TOOLS },
+      });
+    }
+
+    if (rpc.method === 'tools/call') {
+      const toolName = String(rpc.params?.name ?? '');
+      const toolArgs =
+        rpc.params?.arguments && typeof rpc.params.arguments === 'object'
+          ? (rpc.params.arguments as Record<string, unknown>)
+          : {};
+
+      try {
+        const output = await executeMcpTool(c.env, toolName, toolArgs, fetchFn);
+        return c.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(output, null, 2) }],
+            structuredContent: output,
+            isError: false,
+          },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Tool execution failed';
+        return c.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify({ error: message }) }],
+            isError: true,
+          },
+        });
+      }
+    }
+
+    return c.json({
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32601, message: `Method not found: ${rpc.method}` },
+    });
+  });
+
+  return router;
+}

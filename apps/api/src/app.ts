@@ -1,0 +1,118 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { errorPayload, RareApiError } from './lib/errors';
+import type { FetchLike } from './providers/types';
+import { createAdminRouter } from './routes/admin';
+import { createMcpRouter } from './routes/mcp';
+import { createV1Router } from './routes/v1';
+import { createWebhooksRouter } from './routes/webhooks';
+import type { Env } from './types/env';
+
+export function createApp(fetchFn: FetchLike = fetch) {
+  const app = new Hono<{ Bindings: Env }>();
+
+  app.use(
+    '/admin/api/*',
+    cors({
+      origin: '*',
+      allowHeaders: ['Authorization', 'Content-Type', 'X-Admin-Token'],
+      allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    }),
+  );
+
+  app.use(
+    '/v1/*',
+    cors({
+      origin: '*',
+      allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Api-Key', 'X-Rare-Stack'],
+      allowMethods: ['GET', 'POST', 'OPTIONS'],
+    }),
+  );
+
+  app.get('/health', (c) =>
+    c.json({
+      ok: true,
+      service: 'rare-payment-hub',
+      timestamp: new Date().toISOString(),
+    }),
+  );
+
+  app.get('/llms.txt', (c) => {
+    const base = (c.env.PUBLIC_BASE_URL ?? 'https://api.buildwithrare.com').replace(/\/$/, '');
+    const txt = [
+      '# Rare Payment Hub (api.buildwithrare.com)',
+      '',
+      '> Unified Indonesian payment gateway router (Piti.id QRIS/VA/Card + Sumopod QRIS) with normalized HMAC webhooks, per-project provider switching, and a Remote Streamable HTTP MCP server.',
+      '',
+      '## MCP Server (Streamable HTTP JSON-RPC 2025-03-26)',
+      `- Endpoint: ${base}/mcp`,
+      '- Auth: Authorization: Bearer <ADMIN_TOKEN> (or Cloudflare Access JWT)',
+      '- Claude Code install:',
+      `  claude mcp add --transport http rare-pay ${base}/mcp --header "Authorization: Bearer YOUR_ADMIN_TOKEN"`,
+      '',
+      '### MCP Tools',
+      '- rare_list_projects: List connected projects, connection_state, active provider, VA fallback, webhook health.',
+      '- rare_create_project: Register a project and return one-time rare_test_, rare_live_, whsec_, and .env block.',
+      '- rare_switch_provider: Instantly switch a project between piti and sumopod (+ allow_piti_va_fallback, webhook_url).',
+      '- rare_check_methods: Probe live availability and fees for QRIS, VA 8 banks, and Credit Card.',
+      '- rare_test_webhook: Send a signed webhook.test event and inspect HTTP status + latency.',
+      '- rare_list_payments: List recent sandbox/live payments.',
+      '- rare_simulate_payment: Simulate paid/expired/failed in sandbox and trigger signed outbound webhook.',
+      '- rare_list_deliveries: Inspect outbound webhook delivery logs (supports errors_only).',
+      '- rare_replay_delivery: Replay a webhook delivery by ID.',
+      '',
+      '## App Payment API (/v1/*)',
+      '- Auth: Authorization: Bearer rare_test_... (sandbox) or rare_live_... (live)',
+      `- POST ${base}/v1/ping — Connection handshake (optional: app_url, detected_stack, webhook_url)`,
+      `- GET  ${base}/v1/methods?amount=150000 — Dynamic availability & fees for QRIS, VA banks, Card`,
+      `- POST ${base}/v1/payments — Create payment (Header: Idempotency-Key required; returns raw qris.content / va.number / card.checkout_url)`,
+      `- GET  ${base}/v1/payments/:id — Read normalized payment status`,
+      `- POST ${base}/v1/payments/:id/check — Active upstream status sync`,
+      `- POST ${base}/v1/payments/:id/refresh-qris — Refresh short-lived Piti QRIS code`,
+      `- POST ${base}/v1/payments/:id/simulate — Sandbox only: simulate paid/expired/failed`,
+      `- POST ${base}/v1/webhooks/test — Send signed webhook.test to project webhook_url`,
+      '',
+      '## Outbound Webhooks',
+      '- Header: X-Rare-Signature: t=<unix_sec>,v1=<hmac_sha256_hex(t + "." + rawBody, webhook_secret)>',
+      '- Events: payment.paid (handle paid_late: true), payment.expired, payment.failed, payment.refunded, webhook.test',
+      '- Always verify against raw request body and deduplicate by event.id.',
+      '',
+      '## Inbound Provider Webhook URLs',
+      `- Piti Test: ${base}/webhooks/piti/test`,
+      `- Piti Live: ${base}/webhooks/piti/live`,
+      `- Sumopod Sandbox: ${base}/webhooks/sumopod/sandbox`,
+      `- Sumopod Live: ${base}/webhooks/sumopod/live`,
+    ].join('\n');
+    return c.text(txt, 200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  });
+
+  app.route('/v1', createV1Router(fetchFn));
+  app.route('/webhooks', createWebhooksRouter(fetchFn));
+  app.route('/admin/api', createAdminRouter(fetchFn));
+  app.route('/mcp', createMcpRouter(fetchFn));
+
+  app.get('/', (c) => c.redirect('/admin'));
+
+  app.all('*', async (c) => {
+    if (c.env.ASSETS) {
+      return c.env.ASSETS.fetch(c.req.raw);
+    }
+    return c.json(
+      errorPayload(new RareApiError(404, 'not_found', `Route "${c.req.path}" not found.`)),
+      404,
+    );
+  });
+
+  app.onError((err, c) => {
+    if (err instanceof RareApiError) {
+      return c.json(errorPayload(err), err.status);
+    }
+    console.error('[rare-payment-hub]', err);
+    return c.json(
+      errorPayload(new RareApiError(500, 'internal_error', 'Unexpected internal error.')),
+      500,
+    );
+  });
+
+  return app;
+}

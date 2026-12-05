@@ -1,0 +1,43 @@
+{
+  "name": "@rare/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "dev:admin": "vite --config admin-ui/vite.config.ts",
+    "build:admin": "vite build --config admin-ui/vite.config.ts",
+    "build": "bun run build:admin && wrangler deploy --dry-run --outdir dist/worker",
+    "deploy": "bun run build:admin && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply rare-pay-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply rare-pay-db --remote",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p admin-ui/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.19",
+    "@ui-sdk/react": "0.1.0-beta.19",
+    "clsx": "2.1.1",
+    "drizzle-orm": "0.39.3",
+    "hono": "4.7.10",
+    "lucide-react": "0.475.0",
+    "motion": "12.6.2",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "tailwind-merge": "2.6.0",
+    "zod": "3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "4.20250408.0",
+    "@tailwindcss/vite": "4.0.17",
+    "@types/node": "22.14.0",
+    "@types/react": "19.0.12",
+    "@types/react-dom": "19.0.4",
+    "@vitejs/plugin-react": "4.3.4",
+    "drizzle-kit": "0.30.5",
+    "tailwindcss": "4.0.17",
+    "typescript": "5.8.2",
+    "vite": "6.2.5",
+    "vitest": "3.1.1",
+    "wrangler": "4.10.0"
+  }
+}

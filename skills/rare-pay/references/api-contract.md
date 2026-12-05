@@ -1,0 +1,238 @@
+# Rare Payment Hub API Contract (`api.buildwithrare.com`)
+
+Base URL: `process.env.RARE_PAY_BASE_URL` (production: `https://api.buildwithrare.com`).
+
+## Required Server Environment Variables
+
+```env
+RARE_PAY_BASE_URL=https://api.buildwithrare.com
+RARE_PAY_API_KEY=rare_test_...       # Switch to rare_live_... for production
+RARE_PAY_WEBHOOK_SECRET=whsec_...    # Shared signing secret for X-Rare-Signature
+```
+
+Never prefix any of these with `NEXT_PUBLIC_`, `VITE_`, or `PUBLIC_`.
+
+## Common Headers
+
+- `Authorization: Bearer ${RARE_PAY_API_KEY}`
+- `Content-Type: application/json`
+- `X-Rare-Stack: <framework>+<ui>` (optional telemetry shown in `/admin`, e.g. `tanstack-start+shadcn`)
+- `Idempotency-Key: <unique-key-per-attempt>` (required on `POST /v1/payments`)
+
+---
+
+## Endpoints
+
+### 1. Handshake / Connection Telemetry
+`POST /v1/ping`
+
+```json
+{
+  "app_url": "https://myapp.example.com",
+  "detected_stack": "astro+tailwind",
+  "webhook_url": "https://myapp.example.com/api/webhooks/rare"
+}
+```
+
+Response `200`:
+```json
+{
+  "ok": true,
+  "mode": "test",
+  "app": {
+    "id": "app_...",
+    "slug": "myapp",
+    "name": "My App",
+    "default_provider": "piti",
+    "allow_piti_va_fallback": true,
+    "webhook_configured": true
+  }
+}
+```
+
+### 2. Dynamic Method Availability
+`GET /v1/methods?amount=150000` (optional `&provider=piti|sumopod`)
+
+Always query this before rendering checkout tabs so the UI reflects real-time availability (QRIS limits, enabled VA banks, Credit Card status, and live fee payer).
+
+Response `200`:
+```json
+{
+  "mode": "test",
+  "amount": 150000,
+  "default_provider": "piti",
+  "allow_piti_va_fallback": true,
+  "methods": {
+    "qris": {
+      "method": "qris",
+      "code": "qris",
+      "label": "QRIS",
+      "provider": "piti",
+      "available": true,
+      "unavailable_reason": null,
+      "min_amount": 1000,
+      "max_amount": 10000000,
+      "fee": 1050,
+      "total": 150000,
+      "net": 148950,
+      "fee_payer": "merchant"
+    },
+    "va": {
+      "available": true,
+      "unavailable_reason": null,
+      "provider": "piti",
+      "banks": [
+        {
+          "method": "va",
+          "code": "mandiri",
+          "label": "Bank Mandiri",
+          "provider": "piti",
+          "available": true,
+          "unavailable_reason": null,
+          "min_amount": 10000,
+          "max_amount": 100000000,
+          "fee": 4000,
+          "total": 150000,
+          "net": 146000,
+          "fee_payer": "merchant"
+        }
+      ]
+    },
+    "card": {
+      "method": "card",
+      "code": "card",
+      "label": "Kartu Kredit",
+      "provider": "piti",
+      "available": false,
+      "unavailable_reason": "disabled",
+      "min_amount": 10000,
+      "max_amount": null,
+      "fee": 6700,
+      "total": 150000,
+      "net": 143300,
+      "fee_payer": "merchant"
+    }
+  }
+}
+```
+
+### 3. Create Payment
+`POST /v1/payments` (Header `Idempotency-Key` required)
+
+```json
+{
+  "amount": 150000,
+  "reference": "ORD-2026-0042",
+  "method": "qris",
+  "va_bank": "mandiri",
+  "description": "Undangan Premium — Paket Gold",
+  "return_url": "https://myapp.example.com/orders/ORD-2026-0042",
+  "expires_in": 3600,
+  "customer": {
+    "name": "Budi Santoso",
+    "email": "budi@example.com",
+    "phone": "081234567890"
+  }
+}
+```
+
+- `va_bank` is required only when `method: "va"` (`mandiri | bri | bni | bsi | cimb | permata | maybank | danamon`).
+- `provider` is optional — omit it so switching `Piti ↔ Sumopod` from `api.buildwithrare.com/admin` works with zero code changes!
+
+Response `201` (or `200` on idempotent replay):
+```json
+{
+  "id": "pay_...",
+  "object": "payment",
+  "app_id": "app_...",
+  "mode": "test",
+  "provider": "piti",
+  "provider_payment_id": "pay_8Fq2...",
+  "reference": "ORD-2026-0042",
+  "method": "qris",
+  "status": "pending",
+  "paid_late": false,
+  "currency": "IDR",
+  "amount": 150000,
+  "fee": 1050,
+  "total": 150000,
+  "net": 148950,
+  "fee_payer": "merchant",
+  "description": "Undangan Premium — Paket Gold",
+  "qris": {
+    "content": "00020101021226...",
+    "expires_at": "2026-12-05T12:08:00Z",
+    "refreshable": true
+  },
+  "va": null,
+  "card": null,
+  "expires_at": "2026-12-05T13:00:00Z",
+  "paid_at": null,
+  "created_at": "2026-12-05T12:00:00Z",
+  "updated_at": "2026-12-05T12:00:00Z"
+}
+```
+
+### 4. Get / Check / Refresh QRIS / Simulate
+- `GET /v1/payments/:id` — current normalized payment object.
+- `POST /v1/payments/:id/check` — force upstream status sync.
+- `POST /v1/payments/:id/refresh-qris` — refreshes short-lived Piti QRIS codes (`qris.refreshable === true`). Safe to call repeatedly; returns updated `qris.content` & `qris.expires_at`.
+- `POST /v1/payments/:id/simulate` — **test mode only**, body `{ "outcome": "paid" | "expired" | "failed" }`. Updates payment and dispatches a real signed webhook to your app.
+- `POST /v1/webhooks/test` — sends a signed `webhook.test` event immediately and returns HTTP status + latency.
+
+---
+
+## Outbound Webhook Verification (`X-Rare-Signature`)
+
+Headers sent by `api.buildwithrare.com`:
+- `X-Rare-Signature: t=<unix_seconds>,v1=<hex_hmac_sha256>`
+- `X-Rare-Event: payment.paid | payment.expired | payment.failed | payment.refunded | webhook.test`
+- `X-Rare-Delivery: del_...`
+
+Web Crypto verifier (works in Cloudflare Workers, Edge, Node 18+, Bun, Deno):
+
+```ts
+export async function verifyRareSignature(
+  rawBody: string,
+  header: string | null,
+  secret: string,
+  maxAgeSec = 300,
+): Promise<boolean> {
+  if (!header || !secret) return false;
+  const parts = Object.fromEntries(
+    header.split(',').map((s) => {
+      const i = s.indexOf('=');
+      return i === -1 ? [s.trim(), ''] : [s.slice(0, i).trim(), s.slice(i + 1).trim()];
+    }),
+  );
+  const t = Number(parts.t);
+  if (!parts.v1 || !Number.isInteger(t)) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - t) > maxAgeSec) return false;
+
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(`${t}.${rawBody}`));
+  const expected = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  if (expected.length !== parts.v1.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) {
+    diff |= expected.charCodeAt(i) ^ parts.v1.charCodeAt(i);
+  }
+  return diff === 0;
+}
+```
+
+### Mandatory Webhook Rules
+1. Always verify against the **raw request body string** (`await request.text()`), never `JSON.stringify(parsed)`.
+2. Deduplicate by `event.id` (`evt_...`) so retries never double-fulfill an order.
+3. Always handle `payment.paid` even if the local record was already marked `expired` (`data.paid_late === true`).
+4. Respond `200 OK` within 10 seconds.

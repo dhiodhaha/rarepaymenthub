@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Instrument Serif", "Cormorant Garamond", Georgia, serif;
+  --font-display: "Playfair Display", "Cormorant Garamond", Georgia, serif;
+  --font-wordmark: "Plus Jakarta Sans", "Inter", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: #000000;
+    color: #ffffff;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* After Effects–inspired precision hairline sliders */
+input[type="range"].ae-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: #232530;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].ae-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: #f4f4f6;
+  border: 1.5px solid #0b0c10;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+  transition: transform 120ms ease-out, background-color 120ms ease-out;
+}
+
+input[type="range"].ae-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+  background: #ffffff;
+}
+
+input[type="range"].ae-slider::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background: #f4f4f6;
+  border: 1.5px solid #0b0c10;
+}
+
+.ae-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #262936 transparent;
+}
+
+.ae-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ae-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ae-scroll::-webkit-scrollbar-thumb {
+  background-color: #262936;
+  border-radius: 999px;
+}
