@@ -26,4 +26,4 @@ Neither Piti.id nor Sumopod Managed Payment sends automatic customer emails. Alw
 
 ## Option 3: Optional Cloudflare / Rare Email Fallback
 - Only wire this if the user explicitly wants email receipts AND the target project has no email sender configured.
-- Use Cloudflare Email Workers / Resend with `From: "[App Name]" <pay@buildwithrare.com>` and `Reply-To` set to the project's support email.
+- Use Cloudflare Email Workers / Resend with `From: "[App Name]" <pay@<your-domain>>` and `Reply-To` set to the project's support email.

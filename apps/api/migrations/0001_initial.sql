@@ -1,4 +1,4 @@
--- Initial D1 schema for Rare Payment Hub (api.buildwithrare.com)
+-- Initial D1 schema for Rare Payment Hub
 -- API keys are stored as SHA-256 hashes (show-once); webhook_secret is AES-256-GCM encrypted at rest.
 
 CREATE TABLE IF NOT EXISTS apps (

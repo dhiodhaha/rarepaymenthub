@@ -125,7 +125,7 @@ function makeTestHarness() {
     DB: createTestD1(),
     ADMIN_TOKEN: 'admin_secret_123',
     ENCRYPTION_KEY: 'test_master_encryption_key_32bytes',
-    PUBLIC_BASE_URL: 'https://api.buildwithrare.com',
+    PUBLIC_BASE_URL: 'https://pay.example.com',
     PITI_BASE_URL: 'https://pay.piti.id',
     SUMOPOD_SANDBOX_URL: 'https://api-pay-sandbox.sumopod.com',
     PITI_TEST_API_KEY: 'lbp_test_key',

@@ -342,3 +342,7 @@ export class AdminClient {
     return this.request<ProviderMethodsCheck>(`/admin/api/providers/methods?${qs.toString()}`);
   }
 }
+
+/** The admin UI is served by the hub itself, so its own origin is the hub's public URL. */
+export const HUB_ORIGIN = window.location.origin;
+export const HUB_HOST = window.location.host;

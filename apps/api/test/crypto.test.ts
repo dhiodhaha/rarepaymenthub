@@ -116,7 +116,7 @@ describe('webhook crypto, secret encryption & Cloudflare Access JWT', () => {
         JSON.stringify({
           iss: 'https://rareteam.cloudflareaccess.com',
           aud: ['aud-tag-123'],
-          email: 'owner@buildwithrare.com',
+          email: 'owner@example.com',
           sub: 'user-1',
           exp: now + 600,
         }),
@@ -138,7 +138,7 @@ describe('webhook crypto, secret encryption & Cloudflare Access JWT', () => {
     };
 
     const claims = await verifyCloudflareAccessJwt(jwt, 'rareteam', 'aud-tag-123', mockFetch, now);
-    expect(claims?.email).toBe('owner@buildwithrare.com');
+    expect(claims?.email).toBe('owner@example.com');
 
     // Wrong audience must fail
     const badAud = await verifyCloudflareAccessJwt(jwt, 'rareteam', 'wrong-aud', mockFetch, now);

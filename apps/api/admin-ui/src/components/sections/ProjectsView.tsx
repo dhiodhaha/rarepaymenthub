@@ -18,6 +18,7 @@ import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
+import { HUB_ORIGIN } from '../../lib/api';
 
 export interface ProjectsViewProps {
   client: AdminClient;
@@ -474,7 +475,7 @@ function ProjectConfigModal({
 
   const envSnippet = hasOneTime
     ? [
-        `RARE_PAY_BASE_URL=https://api.buildwithrare.com`,
+        `RARE_PAY_BASE_URL=${HUB_ORIGIN}`,
         oneTimeSecrets?.test_api_key ? `RARE_PAY_TEST_KEY=${oneTimeSecrets.test_api_key}` : null,
         oneTimeSecrets?.live_api_key ? `RARE_PAY_LIVE_KEY=${oneTimeSecrets.live_api_key}` : null,
         oneTimeSecrets?.webhook_secret

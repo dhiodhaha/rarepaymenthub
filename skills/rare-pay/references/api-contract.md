@@ -1,11 +1,11 @@
-# Rare Payment Hub API Contract (`api.buildwithrare.com`)
+# Rare Payment Hub API Contract (`<your-hub>`)
 
-Base URL: `process.env.RARE_PAY_BASE_URL` (production: `https://api.buildwithrare.com`).
+Base URL: `process.env.RARE_PAY_BASE_URL` (production: `https://<your-hub>`).
 
 ## Required Server Environment Variables
 
 ```env
-RARE_PAY_BASE_URL=https://api.buildwithrare.com
+RARE_PAY_BASE_URL=https://<your-hub>
 RARE_PAY_API_KEY=rare_test_...       # Switch to rare_live_... for production
 RARE_PAY_WEBHOOK_SECRET=whsec_...    # Shared signing secret for X-Rare-Signature
 ```
@@ -137,7 +137,7 @@ Response `200`:
 ```
 
 - `va_bank` is required only when `method: "va"` (`mandiri | bri | bni | bsi | cimb | permata | maybank | danamon`).
-- `provider` is optional — omit it so switching `Piti ↔ Sumopod` from `api.buildwithrare.com/admin` works with zero code changes!
+- `provider` is optional — omit it so switching `Piti ↔ Sumopod` from `<your-hub>/admin` works with zero code changes!
 
 Response `201` (or `200` on idempotent replay):
 ```json
@@ -184,7 +184,7 @@ Response `201` (or `200` on idempotent replay):
 
 ## Outbound Webhook Verification (`X-Rare-Signature`)
 
-Headers sent by `api.buildwithrare.com`:
+Headers sent by `<your-hub>`:
 - `X-Rare-Signature: t=<unix_seconds>,v1=<hex_hmac_sha256>`
 - `X-Rare-Event: payment.paid | payment.expired | payment.failed | payment.refunded | webhook.test`
 - `X-Rare-Delivery: del_...`

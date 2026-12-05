@@ -16,7 +16,7 @@ Inspect `package.json` and root config files:
 | **Nuxt** | `server/api/payments/*.ts` & `server/api/webhooks/rare.post.ts` (`readRawBody(event)`) | Vue SFC component |
 | **Vite + React + Hono/Express** | Mount under existing backend router (`src/server/routes/payments.ts`) | React component consuming `/api/payments/*` |
 
-Always report the detected stack in `POST /v1/ping` (`detected_stack: "<framework>+<ui>"`) so `api.buildwithrare.com/admin` displays it accurately.
+Always report the detected stack in `POST /v1/ping` (`detected_stack: "<framework>+<ui>"`) so `<your-hub>/admin` displays it accurately.
 
 ## 2. Extract Brand Hub & Design System Tokens
 

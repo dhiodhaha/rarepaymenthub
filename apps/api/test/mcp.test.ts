@@ -40,7 +40,7 @@ describe('Rare Payment Hub Remote MCP Server (/mcp)', () => {
       DB: createTestD1(),
       ADMIN_TOKEN: 'mcp_admin_secret',
       ENCRYPTION_KEY: 'mcp_master_encryption_key_32bytes',
-      PUBLIC_BASE_URL: 'https://api.buildwithrare.com',
+      PUBLIC_BASE_URL: 'https://pay.example.com',
       PITI_TEST_API_KEY: 'lbp_test_mcp',
       SUMOPOD_SANDBOX_API_KEY: 'sumo_sb_mcp',
     };

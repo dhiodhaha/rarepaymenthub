@@ -15,6 +15,7 @@ import { serializePayment, simulatePaymentOutcome } from '../services/payments';
 import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode, ProviderName } from '../types/env';
 import { deriveConnectionState } from './admin';
+import { publicBaseUrl } from '../lib/base-url';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -190,6 +191,7 @@ async function findApp(db: ReturnType<typeof createDb>, idOrSlug: string): Promi
 
 async function executeMcpTool(
   env: Env,
+  baseUrl: string,
   name: string,
   args: Record<string, unknown>,
   fetchFn: FetchLike,
@@ -259,7 +261,6 @@ async function executeMcpTool(
         updatedAt: now,
       });
 
-      const baseUrl = (env.PUBLIC_BASE_URL ?? 'https://api.buildwithrare.com').replace(/\/$/, '');
       return {
         id,
         slug,
@@ -635,7 +636,7 @@ export function createMcpRouter(fetchFn: FetchLike = fetch) {
           : {};
 
       try {
-        const output = await executeMcpTool(c.env, toolName, toolArgs, fetchFn);
+        const output = await executeMcpTool(c.env, publicBaseUrl(c.env, c.req.url), toolName, toolArgs, fetchFn);
         return c.json({
           jsonrpc: '2.0',
           id,

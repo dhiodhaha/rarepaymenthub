@@ -15,6 +15,7 @@ import { CopyButton } from '../ui/CopyButton';
 import { Input } from '../ui/Input';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
+import { HUB_ORIGIN } from '../../lib/api';
 
 export interface ProvidersViewProps {
   client: AdminClient;
@@ -108,11 +109,11 @@ export function ProvidersView({ client, overview, mode }: ProvidersViewProps) {
               <div className="text-[11.5px] font-medium text-[#6B7080]">Inbound webhook endpoints</div>
               <CopyUrlRow
                 label="Test"
-                url={piti?.inbound_webhook_test ?? 'https://api.buildwithrare.com/webhooks/piti/test'}
+                url={piti?.inbound_webhook_test ?? `${HUB_ORIGIN}/webhooks/piti/test`}
               />
               <CopyUrlRow
                 label="Live"
-                url={piti?.inbound_webhook_live ?? 'https://api.buildwithrare.com/webhooks/piti/live'}
+                url={piti?.inbound_webhook_live ?? `${HUB_ORIGIN}/webhooks/piti/live`}
               />
             </div>
           </section>
@@ -158,14 +159,14 @@ export function ProvidersView({ client, overview, mode }: ProvidersViewProps) {
                 label="Sandbox"
                 url={
                   sumopod?.inbound_webhook_sandbox ??
-                  'https://api.buildwithrare.com/webhooks/sumopod/sandbox'
+                  `${HUB_ORIGIN}/webhooks/sumopod/sandbox`
                 }
               />
               <CopyUrlRow
                 label="Live"
                 url={
                   sumopod?.inbound_webhook_live ??
-                  'https://api.buildwithrare.com/webhooks/sumopod/live'
+                  `${HUB_ORIGIN}/webhooks/sumopod/live`
                 }
               />
             </div>

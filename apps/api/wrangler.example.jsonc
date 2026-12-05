@@ -7,12 +7,8 @@
   "observability": {
     "enabled": true
   },
-  "routes": [
-    {
-      "pattern": "api.buildwithrare.com",
-      "custom_domain": true
-    }
-  ],
+  // Optional: serve the hub on your own domain (must be a zone in your Cloudflare account).
+  // "routes": [{ "pattern": "pay.example.com", "custom_domain": true }],
   "assets": {
     "directory": "./dist/admin-ui",
     "binding": "ASSETS",
@@ -23,7 +19,7 @@
     {
       "binding": "DB",
       "database_name": "rare-pay-db",
-      "database_id": "8c9f8823-aa05-4baa-bece-5a7e717dc13a",
+      "database_id": "REPLACE_WITH_OUTPUT_OF_wrangler_d1_create_rare-pay-db",
       "migrations_dir": "migrations"
     }
   ],
@@ -45,7 +41,8 @@
     ]
   },
   "vars": {
-    "PUBLIC_BASE_URL": "https://api.buildwithrare.com",
+    // Optional: public URL of the hub. Defaults to the origin each request arrives on.
+    // "PUBLIC_BASE_URL": "https://pay.example.com",
     "PITI_BASE_URL": "https://pay.piti.id",
     "SUMOPOD_SANDBOX_URL": "https://api-pay-sandbox.sumopod.com",
     "SUMOPOD_LIVE_URL": "https://api-pay.sumopod.com"

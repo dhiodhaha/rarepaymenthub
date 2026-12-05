@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { RareMark } from '../ui/RareMark';
+import { HUB_HOST } from '../../lib/api';
 
 export interface AuthGateProps {
   onSubmitToken: (token: string) => Promise<void>;
@@ -29,7 +30,7 @@ export function AuthGate({ onSubmitToken, error }: AuthGateProps) {
       <div className="w-full max-w-[360px] rounded-[14px] bg-white p-6 rare-popover">
         <div className="flex items-center justify-between gap-2.5">
           <RareMark variant="black" withWordmark size={24} />
-          <p className="text-[11.5px] font-mono text-[#7A8194]">api.buildwithrare.com</p>
+          <p className="text-[11.5px] font-mono text-[#7A8194]">{HUB_HOST}</p>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-3.5">

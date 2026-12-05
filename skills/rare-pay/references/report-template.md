@@ -17,9 +17,9 @@ At the end of every `rare-pay` integration, output this exact structured report 
 - `<path>` — <purpose>
 
 ### 3. Environment Variables Required
-- `RARE_PAY_BASE_URL=https://api.buildwithrare.com`
+- `RARE_PAY_BASE_URL=https://<your-hub>`
 - `RARE_PAY_API_KEY=<rare_test_... for dev, rare_live_... for prod>`
-- `RARE_PAY_WEBHOOK_SECRET=<whsec_... from api.buildwithrare.com/admin>`
+- `RARE_PAY_WEBHOOK_SECRET=<whsec_... from <your-hub>/admin>`
 
 ### 4. Endpoints Wired
 - `GET <local methods endpoint>` → `GET /v1/methods`
@@ -37,7 +37,7 @@ At the end of every `rare-pay` integration, output this exact structured report 
 - [ ] Build & typecheck: <PASS / errors>
 
 ### 6. Next Steps for Production Cutover
-1. Register webhook URL `<https://your-domain/api/webhooks/rare>` in `https://api.buildwithrare.com/admin`.
+1. Register webhook URL `<https://your-domain/api/webhooks/rare>` in `https://<your-hub>/admin`.
 2. Switch `RARE_PAY_API_KEY` from `rare_test_...` to `rare_live_...` in production secrets.
 3. Choose default provider (`Piti` or `Sumopod`) and VA fallback preference per project in `/admin`.
 ```

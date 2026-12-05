@@ -130,7 +130,7 @@ async function sumopodRequest(
     throw new RareApiError(
       503,
       'provider_not_configured',
-      `Sumopod ${mode} API key is not configured on api.buildwithrare.com.`,
+      `Sumopod ${mode} API key is not configured on this hub.`,
     );
   }
 

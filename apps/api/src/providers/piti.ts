@@ -123,7 +123,7 @@ async function pitiRequest(
     throw new RareApiError(
       503,
       'provider_not_configured',
-      `Piti ${mode} API key is not configured on api.buildwithrare.com.`,
+      `Piti ${mode} API key is not configured on this hub.`,
     );
   }
 

@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import type { AdminApp, PaymentMode } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { RareMark } from '../ui/RareMark';
+import { HUB_HOST } from '../../lib/api';
 
 export type AdminTab = 'overview' | 'projects' | 'transactions' | 'webhooks' | 'providers' | 'guide';
 
@@ -245,7 +246,7 @@ export function AdminShell({
                 {sessionEmail ? sessionEmail.split('@')[0] : 'Admin'}
               </div>
               <div className="text-[10.5px] text-[#8E93A2] leading-tight truncate">
-                {sessionEmail ?? 'api.buildwithrare.com'}
+                {sessionEmail ?? HUB_HOST}
               </div>
             </div>
           </div>

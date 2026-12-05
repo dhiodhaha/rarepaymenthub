@@ -7,6 +7,7 @@ import { createMcpRouter } from './routes/mcp';
 import { createV1Router } from './routes/v1';
 import { createWebhooksRouter } from './routes/webhooks';
 import type { Env } from './types/env';
+import { publicBaseUrl } from './lib/base-url';
 
 export function createApp(fetchFn: FetchLike = fetch) {
   const app = new Hono<{ Bindings: Env }>();
@@ -38,9 +39,9 @@ export function createApp(fetchFn: FetchLike = fetch) {
   );
 
   app.get('/llms.txt', (c) => {
-    const base = (c.env.PUBLIC_BASE_URL ?? 'https://api.buildwithrare.com').replace(/\/$/, '');
+    const base = publicBaseUrl(c.env, c.req.url);
     const txt = [
-      '# Rare Payment Hub (api.buildwithrare.com)',
+      `# Rare Payment Hub (${new URL(base).host})`,
       '',
       '> Unified Indonesian payment gateway router (Piti.id QRIS/VA/Card + Sumopod QRIS) with normalized HMAC webhooks, per-project provider switching, and a Remote Streamable HTTP MCP server.',
       '',

@@ -1,14 +1,15 @@
 import { BookOpen, KeyRound, Terminal } from 'lucide-react';
 import { CopyButton } from '../ui/CopyButton';
+import { HUB_HOST, HUB_ORIGIN } from '../../lib/api';
 
 const CLAUDE_CODE_CMD =
-  'claude mcp add --transport http --scope user rare-pay https://api.buildwithrare.com/mcp --header "Authorization: Bearer YOUR_ADMIN_TOKEN"';
+  `claude mcp add --transport http --scope user rare-pay ${HUB_ORIGIN}/mcp --header "Authorization: Bearer YOUR_ADMIN_TOKEN"`;
 
 const MCP_JSON = `{
   "mcpServers": {
     "rare-pay": {
       "type": "http",
-      "url": "https://api.buildwithrare.com/mcp",
+      "url": "${HUB_ORIGIN}/mcp",
       "headers": {
         "Authorization": "Bearer \${RARE_ADMIN_TOKEN}"
       }
@@ -23,7 +24,7 @@ const STEPS = [
   {
     n: '01',
     title: 'One gateway hub for all your apps',
-    body: 'Store Piti.id & Sumopod credentials once in Cloudflare Worker Secrets. Every app only talks to api.buildwithrare.com — no more repeating gateway setup per repo.',
+    body: `Store Piti.id & Sumopod credentials once in Cloudflare Worker Secrets. Every app only talks to ${HUB_HOST} — no more repeating gateway setup per repo.`,
   },
   {
     n: '02',
@@ -93,8 +94,8 @@ export function GuideView() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-[12px]">
-          <EndpointRow label="MCP endpoint" value="https://api.buildwithrare.com/mcp" />
-          <EndpointRow label="AI documentation" value="https://api.buildwithrare.com/llms.txt" />
+          <EndpointRow label="MCP endpoint" value={`${HUB_ORIGIN}/mcp`} />
+          <EndpointRow label="AI documentation" value={`${HUB_ORIGIN}/llms.txt`} />
         </div>
       </section>
 

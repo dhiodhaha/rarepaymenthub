@@ -23,6 +23,7 @@ import type { FetchLike } from '../providers/types';
 import { serializePayment, simulatePaymentOutcome } from '../services/payments';
 import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode } from '../types/env';
+import { publicBaseUrl } from '../lib/base-url';
 
 const createAppSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -279,7 +280,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
 
     const connectedApps = allApps.filter((a) => deriveConnectionState(a) !== 'pending_setup').length;
     const failedDeliveries = modeDeliveries.filter((d) => d.status === 'failed').length;
-    const baseUrl = (c.env.PUBLIC_BASE_URL ?? 'https://api.buildwithrare.com').replace(/\/$/, '');
+    const baseUrl = publicBaseUrl(c.env, c.req.url);
 
     return c.json({
       mode,
