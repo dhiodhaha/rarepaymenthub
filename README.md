@@ -1,7 +1,7 @@
-# buildwithrare
+# rarepaymenthub
 
-The **Rare** monorepo:
-- **`apps/web`** — [`buildwithrare.com`](https://buildwithrare.com): living WebGL2 thermal-aura hero + Soma wordmark (`/`), plus a local-only After Effects–style `/tuner` stripped from production builds.
+The **Rare Payment Hub** monorepo. The `buildwithrare.com` landing page now lives in its own repo: [`dhiodhaha/buildwithrare`](https://github.com/dhiodhaha/buildwithrare).
+
 - **`apps/api`** — [`api.buildwithrare.com`](https://api.buildwithrare.com): internal Cloudflare Workers payment hub (D1 + Queues + Hono + Drizzle) that routes payments across Indonesian gateways (**Piti.id** QRIS/VA/Card and **Sumopod** QRIS), normalizes HMAC webhooks, hosts the `/admin` console, serves `/llms.txt`, and exposes a remote Streamable HTTP MCP server at `/mcp`.
 - **`skills/rare-pay`** — stack-adaptive Agent Skill that inspects any project (Next.js, TanStack, Astro, SvelteKit, Nuxt, Vite, Hono) and builds native checkout UI in that project's own brand rather than a generic hosted checkout page.
 
