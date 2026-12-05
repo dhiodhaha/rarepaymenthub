@@ -1,14 +1,26 @@
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
-import { Play } from 'lucide-react';
-import { useState } from 'react';
+import { Play, Send } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type {
   AdminClient,
   AdminOverview,
+  ManualTransferSettings,
   PaymentMode,
   ProviderMethodsCheck,
   ProviderName,
+  TelegramStatus,
 } from '../../lib/api';
+import { MANUAL_TRANSFER_LIMITS } from '../../lib/api';
 import { formatIdr } from '../../lib/format';
+import {
+  AccountsEditor,
+  DIRECTION_OPTIONS,
+  normalizeAccounts,
+  validateAccounts,
+  validateMaxCode,
+  validateMinAmount,
+  type FieldErrors,
+} from './ManualTransferParts';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { CopyButton } from '../ui/CopyButton';
@@ -171,6 +183,8 @@ export function ProvidersView({ client, overview, mode }: ProvidersViewProps) {
               />
             </div>
           </section>
+
+          <ManualTransferCard client={client} />
         </div>
       </TabsPanel>
 
@@ -265,6 +279,22 @@ export function ProvidersView({ client, overview, mode }: ProvidersViewProps) {
                   : (checkResult.methods.card.unavailable_reason ?? 'Disabled')}
               </Badge>
             </div>
+
+            {checkResult.methods.bank_transfer && (
+              <div className="py-3.5 flex items-center justify-between gap-4">
+                <div>
+                  <div className="font-medium text-[13.5px] text-[#111113]">Manual bank transfer</div>
+                  <div className="text-[12px] text-[#6B7080] tabular-nums">
+                    No fee · Min {formatIdr(checkResult.methods.bank_transfer.min_amount)}
+                  </div>
+                </div>
+                <Badge tone={checkResult.methods.bank_transfer.available ? 'success' : 'neutral'}>
+                  {checkResult.methods.bank_transfer.available
+                    ? 'Available ✓'
+                    : (checkResult.methods.bank_transfer.unavailable_reason ?? 'Disabled')}
+                </Badge>
+              </div>
+            )}
           </div>
         )}
       </TabsPanel>
@@ -292,5 +322,275 @@ function CopyUrlRow({ label, url }: { label: string; url: string }) {
       </div>
       <CopyButton value={url} ariaLabel={`Copy ${label} webhook URL`} size="sm" />
     </div>
+  );
+}
+
+interface ManualDraft {
+  enabled: boolean;
+  direction: ManualTransferSettings['direction'];
+  max_code: string;
+  min_amount: string;
+  expires_hours: string;
+  accounts: ManualTransferSettings['accounts'];
+}
+
+function toDraft(s: ManualTransferSettings): ManualDraft {
+  return {
+    enabled: s.enabled,
+    direction: s.direction,
+    max_code: String(s.max_code),
+    min_amount: String(s.min_amount),
+    expires_hours: String(Math.round((s.expires_in / 3600) * 100) / 100),
+    accounts: s.accounts,
+  };
+}
+
+function validateDraft(d: ManualDraft): { errors: FieldErrors; settings: ManualTransferSettings | null } {
+  const errors: FieldErrors = validateAccounts(d.accounts);
+  const maxCodeError = validateMaxCode(d.max_code);
+  if (maxCodeError) errors.max_code = maxCodeError;
+  const minAmountError = validateMinAmount(d.min_amount);
+  if (minAmountError) errors.min_amount = minAmountError;
+  const hours = Number(d.expires_hours);
+  const seconds = Math.round(hours * 3600);
+  const { min, max } = MANUAL_TRANSFER_LIMITS.expires_in;
+  if (d.expires_hours.trim() === '' || !Number.isFinite(hours) || seconds < min || seconds > max) {
+    errors.expires_hours = `Use ${min / 3600} to ${max / 3600} hours.`;
+  }
+  if (d.enabled && d.accounts.length === 0) {
+    errors.accounts = 'Add at least one bank account before turning this on.';
+  }
+  if (Object.keys(errors).length > 0) return { errors, settings: null };
+  return {
+    errors,
+    settings: {
+      enabled: d.enabled,
+      direction: d.direction,
+      max_code: Number(d.max_code),
+      min_amount: Number(d.min_amount),
+      expires_in: seconds,
+      accounts: normalizeAccounts(d.accounts),
+    },
+  };
+}
+
+function ManualTransferCard({ client }: { client: AdminClient }) {
+  const [saved, setSaved] = useState<ManualDraft | null>(null);
+  const [draft, setDraft] = useState<ManualDraft | null>(null);
+  const [telegram, setTelegram] = useState<TelegramStatus | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [telegramError, setTelegramError] = useState<string | null>(null);
+  const [telegramUrl, setTelegramUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    client
+      .getManualTransferSettings()
+      .then((res) => {
+        if (!active) return;
+        const d = toDraft(res.data);
+        setSaved(d);
+        setDraft(d);
+        setTelegram(res.telegram);
+      })
+      .catch((err) => {
+        if (active) setLoadError(err instanceof Error ? err.message : 'Could not load settings.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  const dirty = Boolean(draft && saved && JSON.stringify(draft) !== JSON.stringify(saved));
+
+  function patch(next: Partial<ManualDraft>) {
+    setDraft((d) => (d ? { ...d, ...next } : d));
+    setJustSaved(false);
+  }
+
+  async function handleSave() {
+    if (!draft) return;
+    const { errors: nextErrors, settings } = validateDraft(draft);
+    setErrors(nextErrors);
+    setSaveError(null);
+    if (!settings) return;
+    setSaving(true);
+    try {
+      const res = await client.saveManualTransferSettings(settings);
+      const d = toDraft(res.data);
+      setSaved(d);
+      setDraft(d);
+      setJustSaved(true);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Save failed.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleConnectTelegram() {
+    setConnecting(true);
+    setTelegramError(null);
+    try {
+      const res = await client.setupTelegram();
+      setTelegramUrl(res.webhook_url);
+    } catch (err) {
+      setTelegramError(err instanceof Error ? err.message : 'Could not connect Telegram.');
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  const telegramReady = Boolean(telegram?.configured && telegram.webhook_secret_set);
+  const parsedMax = Number(draft?.max_code);
+  const sampleCode = Number.isInteger(parsedMax) && parsedMax > 0 ? Math.min(123, parsedMax) : 123;
+  const sampleTotal = draft?.direction === 'add' ? 150_000 + sampleCode : 150_000 - sampleCode;
+  const errorCount = Object.keys(errors).length;
+
+  return (
+    <section className="lg:col-span-2 rounded-[10px] border border-[#EFEFF2] bg-white p-4 space-y-4">
+      <div className="flex items-start justify-between gap-3 border-b border-[#F2F3F6] pb-3">
+        <div className="min-w-0">
+          <h2 className="text-[14px] font-semibold text-[#111113]">Manual bank transfer</h2>
+          <p className="mt-0.5 text-[12px] text-[#6B7080]">
+            The buyer transfers the exact amount to your bank and taps “I’ve paid”. You approve, and
+            the project gets payment.paid. No gateway fee.
+          </p>
+        </div>
+        {draft && (
+          <div className="flex items-center gap-2 shrink-0 h-6">
+            <span className="text-[12.5px] text-[#464C5E]">{draft.enabled ? 'On' : 'Off'}</span>
+            <Switch
+              checked={draft.enabled}
+              onChange={(enabled) => patch({ enabled })}
+              ariaLabel="Offer manual bank transfer"
+            />
+          </div>
+        )}
+      </div>
+
+      {loadError && <div className="text-[12.5px] text-[#CD3D64]">{loadError}</div>}
+      {!draft && !loadError && <div className="h-24" aria-busy="true" />}
+
+      {draft && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12.5px] font-medium text-[#2B3040]">Unique code</span>
+              <SegmentedControl
+                ariaLabel="Unique code direction"
+                options={DIRECTION_OPTIONS}
+                value={draft.direction}
+                onChange={(direction) => patch({ direction })}
+                className="self-start"
+              />
+              <span className="text-[12px] text-[#6B7285] tabular-nums">
+                {formatIdr(150_000)} order, code {sampleCode}: buyer sends {formatIdr(sampleTotal)}.
+              </span>
+            </div>
+            <Input
+              label="Max unique code"
+              type="number"
+              mono
+              inputMode="numeric"
+              value={draft.max_code}
+              error={errors.max_code}
+              hint={`Codes run from 1 to this number (${MANUAL_TRANSFER_LIMITS.max_code.min} to ${MANUAL_TRANSFER_LIMITS.max_code.max}).`}
+              onChange={(e) => patch({ max_code: e.target.value })}
+            />
+            <Input
+              label="Minimum amount (IDR)"
+              type="number"
+              mono
+              inputMode="numeric"
+              value={draft.min_amount}
+              error={errors.min_amount}
+              hint="Smaller orders don’t get this option."
+              onChange={(e) => patch({ min_amount: e.target.value })}
+            />
+            <Input
+              label="Expires after (hours)"
+              type="number"
+              mono
+              step="0.25"
+              inputMode="decimal"
+              value={draft.expires_hours}
+              error={errors.expires_hours}
+              hint="Unpaid transfers free their code after this."
+              onChange={(e) => patch({ expires_hours: e.target.value })}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-[11.5px] font-medium text-[#6B7080]">Bank accounts</div>
+            <AccountsEditor
+              accounts={draft.accounts}
+              errors={errors}
+              onChange={(accounts) => patch({ accounts })}
+            />
+          </div>
+
+          <div className="rounded-[8px] ring-1 ring-inset ring-[#E3E8EE] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-[#111113]">Telegram approvals</div>
+                <p className="mt-0.5 text-[12px] text-[#6B7080]">
+                  Get each claim in Telegram with Approve and Reject buttons.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!telegramReady || connecting}
+                onClick={handleConnectTelegram}
+              >
+                <Send className="h-3.5 w-3.5" strokeWidth={1.6} />
+                {connecting ? 'Connecting…' : telegramUrl ? 'Reconnect' : 'Connect Telegram'}
+              </Button>
+            </div>
+            <dl className="divide-y divide-[#F4F5F7] text-[12.5px]">
+              <SecretStatusRow name="TELEGRAM_BOT_TOKEN + CHAT_ID" ok={Boolean(telegram?.configured)} />
+              <SecretStatusRow name="TELEGRAM_WEBHOOK_SECRET" ok={Boolean(telegram?.webhook_secret_set)} />
+            </dl>
+            {!telegramReady && (
+              <p className="text-[12px] text-[#6B7080]">
+                Set these Worker secrets, then connect. You can still approve from Transactions.
+              </p>
+            )}
+            {telegramUrl && <CopyUrlRow label="Connected" url={telegramUrl} />}
+            {telegramError && <div className="text-[12.5px] text-[#CD3D64]">{telegramError}</div>}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F2F3F6] pt-3">
+            {(saveError || errorCount > 0) && (
+              <span role="alert" className="mr-auto text-[12.5px] text-[#CD3D64]">
+                {saveError ?? 'Fix the fields marked above.'}
+              </span>
+            )}
+            {dirty && (
+              <Button
+                variant="ghost"
+                disabled={saving}
+                onClick={() => {
+                  setDraft(saved);
+                  setErrors({});
+                  setSaveError(null);
+                }}
+              >
+                Discard
+              </Button>
+            )}
+            <Button variant="primary" disabled={saving || !dirty} onClick={handleSave}>
+              {saving ? 'Saving…' : justSaved && !dirty ? 'Saved' : 'Save'}
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

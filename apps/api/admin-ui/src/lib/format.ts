@@ -39,3 +39,27 @@ export function prettyJson(raw: string | null | undefined): string {
     return raw;
   }
 }
+
+export function providerLabel(provider: string): string {
+  if (provider === 'manual') return 'Manual transfer';
+  if (provider === 'piti') return 'Piti';
+  if (provider === 'sumopod') return 'Sumopod';
+  return provider;
+}
+
+export function methodLabel(method: string, vaBank?: string | null): string {
+  if (method === 'bank_transfer') return 'Bank transfer';
+  if (method === 'va' && vaBank) return `VA · ${vaBank.toUpperCase()}`;
+  return method.toUpperCase();
+}
+
+/** Returns the URL only when it is plain http(s), so buyer-supplied links can't run script. */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}

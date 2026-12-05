@@ -1,14 +1,27 @@
 import { Check, Copy, FolderKanban, Plus, RotateCw, Send, ShieldCheck } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type {
   AdminApp,
   AdminClient,
   AdminDelivery,
+  BankAccount,
+  ManualTransferOverride,
+  ManualTransferSettings,
   OneTimeSecrets,
   PaymentMode,
   ProviderName,
+  TransferDirection,
 } from '../../lib/api';
-import { formatRelative } from '../../lib/format';
+import { formatIdr, formatRelative } from '../../lib/format';
+import {
+  AccountsEditor,
+  DIRECTION_OPTIONS,
+  normalizeAccounts,
+  validateAccounts,
+  validateMaxCode,
+  validateMinAmount,
+  type FieldErrors,
+} from './ManualTransferParts';
 import { HoldToConfirm } from '../arc/hold-to-confirm/hold-to-confirm';
 import { Badge, type BadgeTone } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -43,6 +56,11 @@ const CONNECTION_BADGE: Record<
 const PROVIDER_OPTIONS = [
   { value: 'piti', label: 'Piti' },
   { value: 'sumopod', label: 'Sumopod' },
+] as const;
+
+const MT_MODE_OPTIONS = [
+  { value: 'global', label: 'Use global' },
+  { value: 'custom', label: 'Custom' },
 ] as const;
 
 export function ProjectsView({
@@ -469,6 +487,68 @@ function ProjectConfigModal({
   const [copiedEnv, setCopiedEnv] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const override = app.manual_transfer ?? null;
+  const [globalMt, setGlobalMt] = useState<ManualTransferSettings | null>(null);
+  const [mtMode, setMtMode] = useState<'global' | 'custom'>(override ? 'custom' : 'global');
+  const [mtDirection, setMtDirection] = useState<TransferDirection | null>(
+    override?.direction ?? null,
+  );
+  const [mtMaxCode, setMtMaxCode] = useState(
+    override?.max_code != null ? String(override.max_code) : '',
+  );
+  const [mtMinAmount, setMtMinAmount] = useState(
+    override?.min_amount != null ? String(override.min_amount) : '',
+  );
+  const [mtOwnAccounts, setMtOwnAccounts] = useState(Boolean(override?.accounts?.length));
+  const [mtAccounts, setMtAccounts] = useState<BankAccount[]>(override?.accounts ?? []);
+  const [mtErrors, setMtErrors] = useState<FieldErrors>({});
+
+  useEffect(() => {
+    let active = true;
+    client
+      .getManualTransferSettings()
+      .then((res) => {
+        if (active) setGlobalMt(res.data);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  /** `value` undefined leaves the override alone; null clears it. `ok` false means invalid. */
+  function buildManualTransfer(): { value?: ManualTransferOverride | null; ok: boolean } {
+    if (mtMode === 'global') {
+      setMtErrors({});
+      return { value: override ? null : undefined, ok: true };
+    }
+    const errors: FieldErrors = mtOwnAccounts ? validateAccounts(mtAccounts, 'mt_accounts') : {};
+    if (mtMaxCode.trim()) {
+      const msg = validateMaxCode(mtMaxCode);
+      if (msg) errors.max_code = msg;
+    }
+    if (mtMinAmount.trim()) {
+      const msg = validateMinAmount(mtMinAmount);
+      if (msg) errors.min_amount = msg;
+    }
+    if (mtOwnAccounts && mtAccounts.length === 0) {
+      errors.mt_accounts = 'Add an account, or turn this off to use the global accounts.';
+    }
+    setMtErrors(errors);
+    if (Object.keys(errors).length > 0) return { ok: false };
+
+    // Fields this form doesn't edit (enabled, expires_in) stay as they were.
+    const value: ManualTransferOverride = { ...(override ?? {}) };
+    delete value.max_code;
+    delete value.min_amount;
+    delete value.accounts;
+    value.direction = mtDirection ?? globalMt?.direction ?? 'subtract';
+    if (mtMaxCode.trim()) value.max_code = Number(mtMaxCode);
+    if (mtMinAmount.trim()) value.min_amount = Number(mtMinAmount);
+    if (mtOwnAccounts) value.accounts = normalizeAccounts(mtAccounts);
+    return { value, ok: true };
+  }
+
   const hasOneTime = Boolean(
     oneTimeSecrets?.test_api_key || oneTimeSecrets?.live_api_key || oneTimeSecrets?.webhook_secret,
   );
@@ -488,6 +568,11 @@ function ProjectConfigModal({
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
+    const mt = buildManualTransfer();
+    if (!mt.ok) {
+      setError('Fix the manual transfer fields above.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -495,6 +580,7 @@ function ProjectConfigModal({
         name: name.trim(),
         app_url: appUrl.trim() || null,
         webhook_url: webhookUrl.trim() || null,
+        ...(mt.value !== undefined ? { manual_transfer: mt.value } : {}),
       });
       await onChanged();
     } catch (err) {
@@ -627,6 +713,86 @@ function ProjectConfigModal({
             value={webhookUrl}
             onChange={(e) => setWebhookUrl(e.target.value)}
           />
+
+          <div className="rounded-[8px] ring-1 ring-inset ring-[#E3E8EE] p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-[#2B3040]">Manual transfer</div>
+                <div className="text-[12px] text-[#6B7285]">
+                  {mtMode === 'global'
+                    ? 'Uses the settings on the Providers page.'
+                    : 'Blank fields use the global value.'}
+                </div>
+              </div>
+              <SegmentedControl
+                ariaLabel={`Manual transfer settings for ${app.name}`}
+                options={MT_MODE_OPTIONS}
+                value={mtMode}
+                onChange={setMtMode}
+              />
+            </div>
+
+            {mtMode === 'custom' && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-[12.5px] font-medium text-[#2B3040]">Unique code</span>
+                    <SegmentedControl
+                      ariaLabel="Unique code direction"
+                      options={DIRECTION_OPTIONS}
+                      value={mtDirection ?? globalMt?.direction ?? 'subtract'}
+                      onChange={setMtDirection}
+                      className="self-start"
+                    />
+                  </div>
+                  <Input
+                    id="mt-max-code"
+                    label="Max unique code"
+                    type="number"
+                    mono
+                    inputMode="numeric"
+                    placeholder={globalMt ? String(globalMt.max_code) : ''}
+                    value={mtMaxCode}
+                    error={mtErrors.max_code}
+                    onChange={(e) => setMtMaxCode(e.target.value)}
+                  />
+                  <Input
+                    id="mt-min-amount"
+                    label="Minimum amount"
+                    type="number"
+                    mono
+                    inputMode="numeric"
+                    placeholder={globalMt ? String(globalMt.min_amount) : ''}
+                    hint={
+                      globalMt && !mtMinAmount
+                        ? `Global: ${formatIdr(globalMt.min_amount)}`
+                        : undefined
+                    }
+                    value={mtMinAmount}
+                    error={mtErrors.min_amount}
+                    onChange={(e) => setMtMinAmount(e.target.value)}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[12.5px] text-[#464C5E]">Own bank accounts</span>
+                  <Switch
+                    checked={mtOwnAccounts}
+                    onChange={setMtOwnAccounts}
+                    ariaLabel="Use this project's own bank accounts"
+                  />
+                </div>
+                {mtOwnAccounts && (
+                  <AccountsEditor
+                    accounts={mtAccounts}
+                    onChange={setMtAccounts}
+                    errors={mtErrors}
+                    prefix="mt_accounts"
+                  />
+                )}
+              </>
+            )}
+          </div>
 
           {error && <div className="text-[12.5px] text-[#CD3D64]">{error}</div>}
 

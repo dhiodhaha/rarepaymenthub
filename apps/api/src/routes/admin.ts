@@ -199,6 +199,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
       expired: 0,
       failed: 0,
       refunded: 0,
+      awaiting_review: 0,
     };
 
     let volumeIdr = 0;
@@ -222,6 +223,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     const byProviderMap = new Map<string, { code: string; label: string; count: number; volume_idr: number }>([
       ['piti', { code: 'piti', label: 'Piti.id', count: 0, volume_idr: 0 }],
       ['sumopod', { code: 'sumopod', label: 'Sumopod', count: 0, volume_idr: 0 }],
+      ['manual', { code: 'manual', label: 'Manual transfer', count: 0, volume_idr: 0 }],
     ]);
     const byMethodMap = new Map<string, { code: string; label: string; count: number; volume_idr: number }>();
 
@@ -241,6 +243,13 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
 
     for (const p of modePayments) {
       statusCounts[p.status] += 1;
+      if (
+        p.provider === 'manual' &&
+        !p.reviewedAt &&
+        (p.status === 'pending' || (p.status === 'expired' && p.claimedAt))
+      ) {
+        statusCounts.awaiting_review += 1;
+      }
       if (p.status === 'paid') {
         volumeIdr += p.amount;
         netIdr += p.net;
@@ -267,7 +276,9 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
           ? `VA · ${p.vaBankName}`
           : p.method === 'va' && p.vaBank
             ? `VA · ${p.vaBank.toUpperCase()}`
-            : p.method.toUpperCase();
+            : p.method === 'bank_transfer'
+              ? 'Bank transfer'
+              : p.method.toUpperCase();
       const mEntry = byMethodMap.get(methodKey) ?? {
         code: methodKey,
         label: methodLabel,

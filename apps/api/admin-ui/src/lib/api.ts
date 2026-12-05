@@ -1,5 +1,55 @@
 export type PaymentMode = 'test' | 'live';
+/** Gateway a project routes QRIS/VA/card through. */
 export type ProviderName = 'piti' | 'sumopod';
+/** Who processed a payment: a gateway, or the hub itself for manual bank transfers. */
+export type PaymentProvider = ProviderName | 'manual';
+export type PaymentMethod = 'qris' | 'va' | 'card' | 'bank_transfer';
+export type PaymentDisplayMode = 'native_qr' | 'native_va' | 'native_manual_transfer' | 'redirect';
+export type TransferDirection = 'subtract' | 'add';
+
+export interface BankAccount {
+  bank: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+}
+
+export interface BankTransferDetails {
+  direction: TransferDirection;
+  unique_code: number;
+  /** Exact amount the buyer must transfer (amount -/+ unique_code). */
+  transfer_amount: number;
+  accounts: BankAccount[];
+  claimed_at: string | null;
+  proof_url: string | null;
+  payer_note: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+}
+
+export interface ManualTransferSettings {
+  enabled: boolean;
+  direction: TransferDirection;
+  max_code: number;
+  min_amount: number;
+  /** Seconds before an unpaid transfer expires. */
+  expires_in: number;
+  accounts: BankAccount[];
+}
+
+export type ManualTransferOverride = Partial<ManualTransferSettings>;
+
+export interface TelegramStatus {
+  configured: boolean;
+  webhook_secret_set: boolean;
+}
+
+export const MANUAL_TRANSFER_LIMITS = {
+  max_code: { min: 9, max: 9999 },
+  min_amount: { min: 1000 },
+  expires_in: { min: 900, max: 86400 },
+  accounts: { max: 5 },
+} as const;
 export type ConnectionState =
   | 'connected_live'
   | 'sandbox_ready'
@@ -29,6 +79,8 @@ export interface AdminApp {
   default_provider: ProviderName;
   allow_piti_va_fallback: boolean;
   webhook_url: string | null;
+  /** Per-project override of the global manual transfer settings, or null to follow them. */
+  manual_transfer: ManualTransferOverride | null;
   enabled: boolean;
   connection_state: ConnectionState;
   test_api_key_hint: string;
@@ -49,10 +101,11 @@ export interface AdminPayment {
   app_name: string;
   app_slug: string;
   mode: PaymentMode;
-  provider: ProviderName;
+  provider: PaymentProvider;
   provider_payment_id: string;
   reference: string;
-  method: 'qris' | 'va' | 'card';
+  method: PaymentMethod;
+  display_mode?: PaymentDisplayMode;
   status: 'pending' | 'paid' | 'expired' | 'failed' | 'refunded';
   paid_late: boolean;
   amount: number;
@@ -65,6 +118,7 @@ export interface AdminPayment {
   qris: { content: string; expires_at: string | null; refreshable: boolean } | null;
   va: { bank: string; bank_name: string; number: string } | null;
   card: { checkout_url: string } | null;
+  bank_transfer?: BankTransferDetails | null;
   expires_at: string | null;
   paid_at: string | null;
   created_at: string;
@@ -143,11 +197,23 @@ export interface AdminOverview {
   };
 }
 
+export interface PaymentCounts {
+  all: number;
+  paid: number;
+  pending: number;
+  expired: number;
+  failed: number;
+  refunded: number;
+  /** Manual transfers waiting on the owner. Older hubs leave it out. */
+  awaiting_review?: number;
+}
+
 export interface MethodAvailabilityItem {
-  method: 'qris' | 'va' | 'card';
+  method: PaymentMethod;
   code: string;
   label: string;
-  provider: ProviderName;
+  provider: PaymentProvider;
+  ux?: PaymentDisplayMode;
   available: boolean;
   unavailable_reason: string | null;
   min_amount: number;
@@ -172,6 +238,7 @@ export interface ProviderMethodsCheck {
       banks: MethodAvailabilityItem[];
     };
     card: MethodAvailabilityItem;
+    bank_transfer?: MethodAvailabilityItem & { accounts: BankAccount[] };
   };
 }
 
@@ -258,6 +325,7 @@ export class AdminClient {
       default_provider: ProviderName;
       allow_piti_va_fallback: boolean;
       enabled: boolean;
+      manual_transfer: ManualTransferOverride | null;
     }>,
   ) {
     return this.request<{ data: AdminApp }>(`/admin/api/apps/${id}`, {
@@ -302,7 +370,7 @@ export class AdminClient {
     if (params.provider) qs.set('provider', params.provider);
     if (params.q) qs.set('q', params.q);
     return this.request<{
-      counts: AdminOverview['stats']['payments'];
+      counts: PaymentCounts;
       data: AdminPayment[];
     }>(`/admin/api/payments?${qs.toString()}`);
   }
@@ -311,6 +379,35 @@ export class AdminClient {
     return this.request<{ data: AdminPayment }>(`/admin/api/payments/${id}/simulate`, {
       method: 'POST',
       body: JSON.stringify({ outcome }),
+    });
+  }
+
+  reviewPayment(id: string, decision: 'approve' | 'reject', note?: string) {
+    return this.request<{ data: AdminPayment }>(
+      `/admin/api/payments/${id}/review?decision=${decision}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(note ? { note } : {}),
+      },
+    );
+  }
+
+  getManualTransferSettings() {
+    return this.request<{ data: ManualTransferSettings; telegram: TelegramStatus }>(
+      '/admin/api/settings/manual-transfer',
+    );
+  }
+
+  saveManualTransferSettings(settings: ManualTransferSettings) {
+    return this.request<{ data: ManualTransferSettings }>('/admin/api/settings/manual-transfer', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+  }
+
+  setupTelegram() {
+    return this.request<{ ok: boolean; webhook_url: string }>('/admin/api/telegram/setup', {
+      method: 'POST',
     });
   }
 
