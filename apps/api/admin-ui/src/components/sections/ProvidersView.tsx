@@ -1,5 +1,5 @@
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
-import { Play, Send } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type {
   AdminClient,
@@ -28,6 +28,7 @@ import { Input } from '../ui/Input';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
 import { HUB_ORIGIN } from '../../lib/api';
+import { TelegramCard } from './TelegramCard';
 
 export interface ProvidersViewProps {
   client: AdminClient;
@@ -383,9 +384,6 @@ function ManualTransferCard({ client }: { client: AdminClient }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
-  const [connecting, setConnecting] = useState(false);
-  const [telegramError, setTelegramError] = useState<string | null>(null);
-  const [telegramUrl, setTelegramUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -433,20 +431,6 @@ function ManualTransferCard({ client }: { client: AdminClient }) {
     }
   }
 
-  async function handleConnectTelegram() {
-    setConnecting(true);
-    setTelegramError(null);
-    try {
-      const res = await client.setupTelegram();
-      setTelegramUrl(res.webhook_url);
-    } catch (err) {
-      setTelegramError(err instanceof Error ? err.message : 'Could not connect Telegram.');
-    } finally {
-      setConnecting(false);
-    }
-  }
-
-  const telegramReady = Boolean(telegram?.configured && telegram.webhook_secret_set);
   const parsedMax = Number(draft?.max_code);
   const sampleCode = Number.isInteger(parsedMax) && parsedMax > 0 ? Math.min(123, parsedMax) : 123;
   const sampleTotal = draft?.direction === 'add' ? 150_000 + sampleCode : 150_000 - sampleCode;
@@ -535,36 +519,7 @@ function ManualTransferCard({ client }: { client: AdminClient }) {
             />
           </div>
 
-          <div className="rounded-[8px] ring-1 ring-inset ring-[#E3E8EE] p-3 space-y-2.5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-[#111113]">Telegram approvals</div>
-                <p className="mt-0.5 text-[12px] text-[#6B7080]">
-                  Get each claim in Telegram with Approve and Reject buttons.
-                </p>
-              </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!telegramReady || connecting}
-                onClick={handleConnectTelegram}
-              >
-                <Send className="h-3.5 w-3.5" strokeWidth={1.6} />
-                {connecting ? 'Connecting…' : telegramUrl ? 'Reconnect' : 'Connect Telegram'}
-              </Button>
-            </div>
-            <dl className="divide-y divide-[#F4F5F7] text-[12.5px]">
-              <SecretStatusRow name="TELEGRAM_BOT_TOKEN + CHAT_ID" ok={Boolean(telegram?.configured)} />
-              <SecretStatusRow name="TELEGRAM_WEBHOOK_SECRET" ok={Boolean(telegram?.webhook_secret_set)} />
-            </dl>
-            {!telegramReady && (
-              <p className="text-[12px] text-[#6B7080]">
-                Set these Worker secrets, then connect. You can still approve from Transactions.
-              </p>
-            )}
-            {telegramUrl && <CopyUrlRow label="Connected" url={telegramUrl} />}
-            {telegramError && <div className="text-[12.5px] text-[#CD3D64]">{telegramError}</div>}
-          </div>
+          <TelegramCard client={client} initial={telegram} />
 
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#F2F3F6] pt-3">
             {(saveError || errorCount > 0) && (

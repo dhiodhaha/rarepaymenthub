@@ -40,8 +40,12 @@ export interface ManualTransferSettings {
 export type ManualTransferOverride = Partial<ManualTransferSettings>;
 
 export interface TelegramStatus {
-  configured: boolean;
-  webhook_secret_set: boolean;
+  /** settings = connected from this page; env = legacy Worker secrets; null = off. */
+  source: 'settings' | 'env' | null;
+  bot_username: string | null;
+  chat_linked: boolean;
+  pairing_link: string | null;
+  webhook_url: string | null;
 }
 
 export const MANUAL_TRANSFER_LIMITS = {
@@ -513,10 +517,19 @@ export class AdminClient {
     });
   }
 
-  setupTelegram() {
-    return this.request<{ ok: boolean; webhook_url: string }>('/admin/api/telegram/setup', {
-      method: 'POST',
+  getTelegramSettings() {
+    return this.request<{ data: TelegramStatus }>('/admin/api/settings/telegram');
+  }
+
+  connectTelegram(body: { bot_token?: string; chat_id?: string }) {
+    return this.request<{ data: TelegramStatus }>('/admin/api/settings/telegram', {
+      method: 'PUT',
+      body: JSON.stringify(body),
     });
+  }
+
+  disconnectTelegram() {
+    return this.request<{ data: TelegramStatus }>('/admin/api/settings/telegram', { method: 'DELETE' });
   }
 
   listProducts(appId: string) {

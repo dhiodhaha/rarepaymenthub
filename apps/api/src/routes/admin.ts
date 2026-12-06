@@ -27,7 +27,6 @@ import {
   manualTransferOverrideSchema,
   manualTransferSettingsSchema,
   parseAppOverride,
-  registerTelegramWebhook,
   resolveManualTransferConfig,
   reviewManualTransfer,
   saveManualTransferSettings,
@@ -36,6 +35,7 @@ import { serializePayment, simulatePaymentOutcome } from '../services/payments';
 import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode } from '../types/env';
 import { publicBaseUrl } from '../lib/base-url';
+import { connectTelegram, connectTelegramSchema, disconnectTelegram, getTelegramStatus } from '../services/telegram';
 import { registerAdminCommerceRoutes } from './commerce';
 
 const createAppSchema = z.object({
@@ -667,10 +667,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     const db = createDb(c.env.DB);
     return c.json({
       data: await getManualTransferSettings(db),
-      telegram: {
-        configured: Boolean(c.env.TELEGRAM_BOT_TOKEN && c.env.TELEGRAM_CHAT_ID),
-        webhook_secret_set: Boolean(c.env.TELEGRAM_WEBHOOK_SECRET),
-      },
+      telegram: await getTelegramStatus(c.env, db),
     });
   });
 
@@ -691,9 +688,26 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
     return c.json({ data: await saveManualTransferSettings(db, parsed.data) });
   });
 
-  router.post('/telegram/setup', async (c) => {
-    const result = await registerTelegramWebhook(c.env, publicBaseUrl(c.env, c.req.url), fetchFn);
-    return c.json({ ok: true, webhook_url: result.url });
+  router.get('/settings/telegram', async (c) => {
+    return c.json({ data: await getTelegramStatus(c.env, createDb(c.env.DB)) });
+  });
+
+  // Paste a bot token (chat_id optional). Without chat_id, open the returned pairing_link and press Start.
+  router.put('/settings/telegram', async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const parsed = connectTelegramSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new RareApiError(400, 'invalid_request', parsed.error.issues[0]?.message ?? 'Invalid Telegram settings.', {
+        issues: parsed.error.issues,
+      });
+    }
+    const db = createDb(c.env.DB);
+    const data = await connectTelegram(c.env, db, parsed.data, publicBaseUrl(c.env, c.req.url), fetchFn);
+    return c.json({ data });
+  });
+
+  router.delete('/settings/telegram', async (c) => {
+    return c.json({ data: await disconnectTelegram(c.env, createDb(c.env.DB), fetchFn) });
   });
 
   router.get('/deliveries', async (c) => {

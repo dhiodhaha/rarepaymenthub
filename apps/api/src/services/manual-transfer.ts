@@ -14,6 +14,7 @@ import type {
   PaymentMode,
 } from '../types/env';
 import { applyProviderUpdate, serializePayment } from './payments';
+import { getTelegramConfig, handleTelegramMessage, telegramCall, type TelegramConfig } from './telegram';
 
 const SETTINGS_KEY = 'manual_transfer';
 const MAX_INSERT_ATTEMPTS = 4;
@@ -329,7 +330,7 @@ export async function claimManualTransfer(
   const updated = (await db.select().from(payments).where(eq(payments.id, row.id)).get())!;
   if (firstClaim) {
     const appRow = await db.select().from(apps).where(eq(apps.id, row.appId)).get();
-    await notifyTelegramClaim(env, updated, appRow?.name ?? row.appId, fetchFn).catch((err) => {
+    await notifyTelegramClaim(env, db, updated, appRow?.name ?? row.appId, fetchFn).catch((err) => {
       console.error('[rare-telegram] claim notification failed', err);
     });
   }
@@ -372,28 +373,6 @@ export async function reviewManualTransfer(
 
 // --- Telegram -----------------------------------------------------------------
 
-function telegramConfigured(env: Env): boolean {
-  return Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID);
-}
-
-async function telegramCall(
-  env: Env,
-  method: string,
-  body: Record<string, unknown>,
-  fetchFn: FetchLike,
-): Promise<Record<string, unknown>> {
-  const res = await fetchFn(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok || json.ok === false) {
-    throw new Error(`Telegram ${method} failed: ${res.status} ${String(json.description ?? '')}`);
-  }
-  return json;
-}
-
 const rupiah = (n: number) => `Rp${n.toLocaleString('id-ID')}`;
 
 function escapeHtml(text: string): string {
@@ -415,16 +394,18 @@ function claimMessage(row: PaymentRow, appName: string): string {
 
 export async function notifyTelegramClaim(
   env: Env,
+  db: RareDb,
   row: PaymentRow,
   appName: string,
   fetchFn: FetchLike = fetch,
 ): Promise<void> {
-  if (!telegramConfigured(env)) return;
+  const config = await getTelegramConfig(env, db);
+  if (!config?.chatId) return;
   await telegramCall(
-    env,
+    config.botToken,
     'sendMessage',
     {
-      chat_id: env.TELEGRAM_CHAT_ID,
+      chat_id: config.chatId,
       text: claimMessage(row, appName),
       parse_mode: 'HTML',
       disable_web_page_preview: true,
@@ -441,29 +422,8 @@ export async function notifyTelegramClaim(
   );
 }
 
-export async function registerTelegramWebhook(
-  env: Env,
-  baseUrl: string,
-  fetchFn: FetchLike = fetch,
-): Promise<{ url: string }> {
-  if (!telegramConfigured(env) || !env.TELEGRAM_WEBHOOK_SECRET) {
-    throw new RareApiError(
-      503,
-      'telegram_not_configured',
-      'Set TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and TELEGRAM_WEBHOOK_SECRET Worker secrets first.',
-    );
-  }
-  const url = `${baseUrl}/webhooks/telegram`;
-  await telegramCall(
-    env,
-    'setWebhook',
-    { url, secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ['callback_query'] },
-    fetchFn,
-  );
-  return { url };
-}
-
-interface TelegramCallbackUpdate {
+interface TelegramUpdate {
+  message?: { chat: { id: number }; text?: string };
   callback_query?: {
     id: string;
     data?: string;
@@ -472,21 +432,26 @@ interface TelegramCallbackUpdate {
   };
 }
 
-/** Handles the Approve / Reject buttons. Only the configured chat may review. */
+/** Handles chat pairing and the Approve / Reject buttons. Only the linked chat may review. */
 export async function handleTelegramUpdate(
   env: Env,
   db: RareDb,
-  update: TelegramCallbackUpdate,
+  config: TelegramConfig,
+  update: TelegramUpdate,
   fetchFn: FetchLike = fetch,
 ): Promise<void> {
+  if (update.message) {
+    await handleTelegramMessage(env, db, config, update, fetchFn);
+    return;
+  }
   const cb = update.callback_query;
   if (!cb?.data || !cb.message) return;
 
   const match = /^mt:(approve|reject):(pay_[A-Za-z0-9_-]+)$/.exec(cb.data);
   if (!match) return;
 
-  if (String(cb.message.chat.id) !== String(env.TELEGRAM_CHAT_ID)) {
-    await telegramCall(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Not allowed.' }, fetchFn);
+  if (!config.chatId || String(cb.message.chat.id) !== config.chatId) {
+    await telegramCall(config.botToken, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Not allowed.' }, fetchFn);
     return;
   }
 
@@ -502,9 +467,9 @@ export async function handleTelegramUpdate(
     resultText = err instanceof RareApiError ? err.message : 'Review failed.';
   }
 
-  await telegramCall(env, 'answerCallbackQuery', { callback_query_id: cb.id, text: resultText }, fetchFn);
+  await telegramCall(config.botToken, 'answerCallbackQuery', { callback_query_id: cb.id, text: resultText }, fetchFn);
   await telegramCall(
-    env,
+    config.botToken,
     'editMessageText',
     {
       chat_id: cb.message.chat.id,

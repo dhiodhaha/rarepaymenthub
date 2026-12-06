@@ -13,14 +13,17 @@ const ACCOUNTS = [
   { bank: 'bca', bank_name: 'BCA', account_number: '1234567890', account_name: 'PT Rare' },
 ];
 
-function harness() {
+function harness(opts: { envTelegram?: boolean } = {}) {
   const captured: Captured[] = [];
   const mockFetch: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const body = typeof init?.body === 'string' ? init.body : '';
     captured.push({ url, body });
+    if (url.startsWith('https://api.telegram.org/bot000:')) {
+      return Response.json({ ok: false, description: 'Unauthorized' }, { status: 401 });
+    }
     if (url.startsWith('https://api.telegram.org/')) {
-      return Response.json({ ok: true, result: {} });
+      return Response.json({ ok: true, result: url.endsWith('/getMe') ? { username: 'rare_test_bot' } : {} });
     }
     if (url.startsWith('https://shop.test/webhooks/rare')) {
       return Response.json({ received: true });
@@ -33,9 +36,9 @@ function harness() {
     ADMIN_TOKEN: 'admin_secret_123',
     ENCRYPTION_KEY: 'test_master_encryption_key_32bytes',
     PUBLIC_BASE_URL: 'https://pay.example.com',
-    TELEGRAM_BOT_TOKEN: 'bot123:abc',
-    TELEGRAM_CHAT_ID: '777',
-    TELEGRAM_WEBHOOK_SECRET: 'tg_secret',
+    ...(opts.envTelegram === false
+      ? {}
+      : { TELEGRAM_BOT_TOKEN: 'bot123:abc', TELEGRAM_CHAT_ID: '777', TELEGRAM_WEBHOOK_SECRET: 'tg_secret' }),
   };
   const app = createApp(mockFetch);
   const admin = { Authorization: 'Bearer admin_secret_123', 'Content-Type': 'application/json' };
@@ -263,5 +266,80 @@ describe('Manual bank transfer', () => {
       headers: h.admin,
     });
     expect(again.status).toBe(409);
+  });
+
+  it('connects Telegram from admin, pairs the chat with /start, then approves', async () => {
+    const h = harness({ envTelegram: false });
+    const { appHeaders } = await h.setup();
+    const token = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
+
+    const bad = await h.call('/admin/api/settings/telegram', {
+      method: 'PUT',
+      headers: h.admin,
+      body: JSON.stringify({ bot_token: '000:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ' }),
+    });
+    expect(bad.status).toBe(400);
+
+    const connected = await h.call('/admin/api/settings/telegram', {
+      method: 'PUT',
+      headers: h.admin,
+      body: JSON.stringify({ bot_token: token }),
+    });
+    expect(connected.status).toBe(200);
+    expect(connected.json.data).toMatchObject({ source: 'settings', bot_username: 'rare_test_bot', chat_linked: false });
+    const link: string = connected.json.data.pairing_link;
+    expect(link).toMatch(/^https:\/\/t\.me\/rare_test_bot\?start=/);
+    const pairCode = link.split('start=')[1]!;
+
+    const setWebhook = JSON.parse(h.captured.find((c) => c.url.endsWith('/setWebhook'))!.body);
+    expect(setWebhook.url).toBe('https://pay.example.com/webhooks/telegram');
+    const secret: string = setWebhook.secret_token;
+
+    // Stored encrypted, never in plain text.
+    const raw = await h.env.DB.prepare("SELECT value_json FROM hub_settings WHERE key = 'telegram'").first<{
+      value_json: string;
+    }>();
+    expect(raw!.value_json).not.toContain(token);
+    expect(raw!.value_json).not.toContain(secret);
+
+    const send = (body: Record<string, unknown>, s = secret) =>
+      h.app.request(
+        '/webhooks/telegram',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': s },
+          body: JSON.stringify(body),
+        },
+        h.env,
+      );
+
+    expect((await send({ message: { chat: { id: 42 }, text: '/start' } }, 'tg_secret')).status).toBe(401);
+    await send({ message: { chat: { id: 666 }, text: '/start wrongcode' } });
+    let status = await h.call('/admin/api/settings/telegram', { headers: h.admin });
+    expect(status.json.data.chat_linked).toBe(false);
+
+    await send({ message: { chat: { id: 42 }, text: `/start ${pairCode}` } });
+    status = await h.call('/admin/api/settings/telegram', { headers: h.admin });
+    expect(status.json.data).toMatchObject({ chat_linked: true, pairing_link: null });
+
+    const created = (await h.createTransfer(appHeaders, 'pair-1')).json as NormalizedPayment;
+    await h.call(`/v1/payments/${created.id}/claim`, { method: 'POST', headers: appHeaders, body: '{}' });
+    const notice = h.captured.filter((c) => c.url.endsWith('/sendMessage')).pop()!;
+    expect(notice.url).toContain(`/bot${token}/`);
+    expect(JSON.parse(notice.body).chat_id).toBe('42');
+
+    await send({
+      callback_query: {
+        id: 'cb',
+        data: `mt:approve:${created.id}`,
+        from: { id: 1 },
+        message: { message_id: 1, chat: { id: 42 }, text: 'Transfer claimed' },
+      },
+    });
+    const paid = await h.call(`/v1/payments/${created.id}`, { headers: appHeaders });
+    expect(paid.json.status).toBe('paid');
+
+    const off = await h.call('/admin/api/settings/telegram', { method: 'DELETE', headers: h.admin });
+    expect(off.json.data.source).toBeNull();
   });
 });
