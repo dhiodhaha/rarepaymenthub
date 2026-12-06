@@ -41,6 +41,7 @@ const STATUS_META: Record<AdminPayment['status'], { label: string; tone: BadgeTo
   expired: { label: 'Expired', tone: 'warning' },
   failed: { label: 'Failed ✕', tone: 'danger' },
   refunded: { label: 'Refunded', tone: 'info' },
+  canceled: { label: 'Canceled', tone: 'neutral' },
 };
 
 const SUMMARY_TABS: Array<{ key: StatusTab; label: string }> = [
@@ -59,6 +60,7 @@ const EMPTY_COUNTS: PaymentCounts = {
   expired: 0,
   failed: 0,
   refunded: 0,
+  canceled: 0,
   awaiting_review: 0,
 };
 
@@ -323,6 +325,11 @@ export function TransactionsView({
                         <div className="flex items-center gap-1.5">
                           <Badge tone={st.tone}>{st.label}</Badge>
                           {p.paid_late && <Badge tone="warning">Late</Badge>}
+              {p.duplicate_of && (
+                <span title={`This order was already paid by ${p.duplicate_of}. Refund this payment.`}>
+                  <Badge tone="danger">Duplicate · refund</Badge>
+                </span>
+              )}
                           {awaiting && bt?.claimed_at && <Badge tone="info">Claimed</Badge>}
                         </div>
                         {awaiting && !bt?.claimed_at && (
@@ -466,6 +473,11 @@ function PaymentDetailModal({
             <span className="inline-flex flex-wrap items-center gap-1.5">
               <Badge tone={st.tone}>{st.label}</Badge>
               {p.paid_late && <Badge tone="warning">Late</Badge>}
+              {p.duplicate_of && (
+                <span title={`This order was already paid by ${p.duplicate_of}. Refund this payment.`}>
+                  <Badge tone="danger">Duplicate · refund</Badge>
+                </span>
+              )}
             </span>
           </DetailRow>
           <DetailRow label="Project">{p.app_name}</DetailRow>

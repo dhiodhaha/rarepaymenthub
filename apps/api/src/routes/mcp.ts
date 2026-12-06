@@ -40,6 +40,7 @@ import { replayDelivery, sendTestWebhook } from '../services/webhooks';
 import type { Env, PaymentMode, ProviderName } from '../types/env';
 import { deriveConnectionState } from './admin';
 import { publicBaseUrl } from '../lib/base-url';
+import { PAYMENT_SAFETY_RULES } from '../lib/payment-safety';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -149,7 +150,7 @@ const MCP_TOOLS: McpToolDef[] = [
         mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
         status: {
           type: 'string',
-          enum: ['all', 'pending', 'paid', 'expired', 'failed', 'refunded', 'awaiting_review'],
+          enum: ['all', 'pending', 'paid', 'expired', 'failed', 'refunded', 'canceled', 'awaiting_review'],
           description: 'awaiting_review = manual bank transfers waiting for the owner to approve or reject.',
         },
         limit: { type: 'integer', default: 20 },
@@ -486,10 +487,10 @@ async function executeMcpTool(
       }
       if (
         typeof args.status === 'string' &&
-        ['pending', 'paid', 'expired', 'failed', 'refunded'].includes(args.status)
+        ['pending', 'paid', 'expired', 'failed', 'refunded', 'canceled'].includes(args.status)
       ) {
         conditions.push(
-          eq(payments.status, args.status as 'pending' | 'paid' | 'expired' | 'failed' | 'refunded'),
+          eq(payments.status, args.status as 'pending' | 'paid' | 'expired' | 'failed' | 'refunded' | 'canceled'),
         );
       }
       const rows = await db
@@ -882,6 +883,7 @@ async function executeMcpTool(
               ],
             },
           ],
+          payment_safety: PAYMENT_SAFETY_RULES,
         },
       };
     }

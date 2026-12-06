@@ -35,10 +35,21 @@ Never expose `RARE_PAY_API_KEY` or `RARE_PAY_WEBHOOK_SECRET` to the browser. Imp
 - `GET /api/payments/methods?amount=...` → proxies `GET /v1/methods` (dynamically knows whether QRIS, VA banks, or Credit Card are available right now).
 - `POST /api/payments` → proxies `POST /v1/payments` with a deterministic `Idempotency-Key`.
 - `GET /api/payments/:id` & `POST /api/payments/:id/refresh-qris` → status polling & automatic Piti QRIS refresh.
+- `POST /api/payments/:id/cancel` → proxies `POST /v1/payments/:id/cancel` when the buyer abandons or switches method.
 - `POST /api/payments/:id/simulate` → enabled **only** when using `rare_test_` key for sandbox testing.
-- `POST /api/webhooks/rare` → verifies `X-Rare-Signature` (`t=<unix>,v1=<hex>`) against the **raw body**, deduplicates by `event.id`, handles `payment.paid` (including `paid_late: true`), `payment.expired`, and `payment.failed`, and updates the app's order + payment history.
+- `POST /api/webhooks/rare` → verifies `X-Rare-Signature` (`t=<unix>,v1=<hex>`) against the **raw body**, deduplicates by `event.id`, handles `payment.paid` (including `paid_late: true` and `duplicate_of`), `payment.expired`, `payment.canceled`, and `payment.failed`, and updates the app's order + payment history.
 
 See [references/api-contract.md](references/api-contract.md) for exact endpoints, headers, and verification code.
+
+### 3a. Payment Safety (mandatory: one order, one charge)
+A buyer must never pay twice for one order, and an order must never be fulfilled twice. Build these in, then tick each one in the report:
+1. **One `reference` per order.** Send the app's order id as `reference` and never reuse it. Rare reuses an open payment for the same method and amount, and refuses a paid order with `409 reference_already_paid`.
+2. **Switching method replaces, never adds.** Send `"replace_pending": true` (or cancel first). On `409 reference_has_pending_payment`, keep showing the open payment from `error.details.payment_id`. Never show two payable QR/VA codes for one order.
+3. **Fulfill on the server only**, from the verified `payment.paid` webhook or a server-side `GET /v1/payments/:id`. Never from a redirect, `return_url` hit or client state.
+4. **Check before fulfilling:** `reference` is the order, `amount` equals the order amount, `mode` matches the key, and the order is not fulfilled yet. Record the payment id and mark the order fulfilled in one database transaction (or a conditional `UPDATE ... WHERE status = 'unpaid'`).
+5. **Idempotent everywhere:** dedupe webhooks by `event.id`; the webhook and the status poll may both see `paid`, so fulfillment must be safe to run twice.
+6. **Late money still counts.** Piti and Sumopod cannot void a QR/VA, so a canceled or expired payment can still be paid: it arrives as `payment.paid` with `paid_late: true` (plus `canceled_at` if you canceled it). Fulfill if the order is still open; otherwise refund or credit.
+7. **`duplicate_of` means refund.** `payment.paid` with `duplicate_of` set: the order was already paid by that payment. Do not fulfill again; refund or credit, and show it to the owner. Rare's /admin marks it **Duplicate · refund**.
 
 ### 4. Build the 99.99% Gateway-Parity Native UI
 Build the checkout UI using **the target repo's own components and tokens** (e.g., existing shadcn `Dialog`/`Drawer`, `Button`, `Tabs`, `Card`, CSS variables). Must implement every state and capability in [references/wireframe-parity.md](references/wireframe-parity.md):
@@ -46,7 +57,7 @@ Build the checkout UI using **the target repo's own components and tokens** (e.g
 - QRIS canvas/SVG render with crisp quiet zone, **Download QR** button, live countdown, automatic silent refresh ~35s before `qris.expires_at`, and calm parent-entity microcopy.
 - Virtual Account bank picker (enabled banks only), exact transfer amount + fee breakdown if `fee_payer === "customer"`, one-click copy for VA number and exact amount, and collapsible bank transfer instructions.
 - Credit Card secure redirect button if `methods.card.available` is `true`.
-- Live polling / status transitions (`pending` → `paid` / `expired` / `failed`), plus a clearly labeled **Simulate Paid** button visible only in `test` mode.
+- Live polling / status transitions (`pending` → `paid` / `expired` / `canceled` / `failed`), plus a clearly labeled **Simulate Paid** button visible only in `test` mode.
 
 ### 5. Verify in Sandbox & Output the Integration Report
 1. Call `POST /v1/ping` (with `detected_stack` and `app_url`) so the project shows up as **Connected** in `<your-hub>/admin`.

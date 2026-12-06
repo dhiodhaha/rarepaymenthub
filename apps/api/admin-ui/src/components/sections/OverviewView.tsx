@@ -41,6 +41,7 @@ export function OverviewView({
     expired: 0,
     failed: 0,
     refunded: 0,
+    canceled: 0,
   };
 
   async function handleQuickSwitch(app: AdminApp, next: ProviderName) {

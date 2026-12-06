@@ -8,6 +8,7 @@ import { requireAppAuth, type AppAuthVariables } from '../middleware/auth';
 import { resolveAvailableMethods } from '../providers/router';
 import type { FetchLike } from '../providers/types';
 import {
+  cancelPayment,
   createPayment,
   getAppPayment,
   listAppPayments,
@@ -33,6 +34,8 @@ const createPaymentSchema = z.object({
   description: z.string().trim().max(255).optional(),
   return_url: z.string().url().max(2048).optional(),
   expires_in: z.number().int().min(60).max(86400).optional(),
+  /** Cancel this order's open payment (e.g. buyer switched from QRIS to VA) before creating. */
+  replace_pending: z.boolean().optional(),
   customer: z
     .object({
       name: z.string().trim().max(120).optional(),
@@ -195,6 +198,8 @@ export function createV1Router(fetchFn: FetchLike = fetch) {
         customer: parsed.data.customer,
         returnUrl: parsed.data.return_url,
         expiresIn: parsed.data.expires_in,
+        guardReference: true,
+        replacePending: parsed.data.replace_pending,
       },
       fetchFn,
     );
@@ -226,6 +231,20 @@ export function createV1Router(fetchFn: FetchLike = fetch) {
     const row = await getAppPayment(db, appRow.id, mode, c.req.param('id'));
     const updated = await syncPaymentFromProvider(c.env, db, row, 'refresh_qris', fetchFn);
     return c.json(updated);
+  });
+
+  router.post('/payments/:id/cancel', async (c) => {
+    const appRow = c.get('appRow');
+    const mode = c.get('mode');
+    const db = createDb(c.env.DB);
+    const row = await getAppPayment(db, appRow.id, mode, c.req.param('id'));
+    const updated = await cancelPayment(c.env, db, row, fetchFn);
+    if (updated.status === 'paid') {
+      throw new RareApiError(409, 'already_paid', 'This payment was paid before it could be canceled.', {
+        payment: serializePayment(updated),
+      });
+    }
+    return c.json(serializePayment(updated));
   });
 
   // Buyer pressed "I've transferred" (optionally with a proof URL the app uploaded).

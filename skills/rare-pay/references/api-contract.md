@@ -173,6 +173,13 @@ Response `201` (or `200` on idempotent replay):
 }
 ```
 
+**One order, one payment.** `reference` identifies the order:
+- Same `reference` + same method and amount while a payment is still open → `200` with that open payment (no new QR/VA).
+- Same `reference`, different method/amount/bank while one is open → `409 reference_has_pending_payment` (`error.details.payment_id`). Send `"replace_pending": true` to cancel the open one and create the new one.
+- `reference` already paid → `409 reference_already_paid` (`error.details.payment_id`). Use a new reference for a new order.
+
+Extra response fields: `canceled_at` (set after a cancel) and `duplicate_of` (set when another payment for this reference was paid first: refund this one, never fulfill again).
+
 ### 3b. Manual Bank Transfer (`method: "bank_transfer"`)
 
 Available when the hub owner enabled it in `/admin` → Providers and `methods.bank_transfer.available` is `true`. No gateway fee.
@@ -225,6 +232,7 @@ When the project sells plans, don't hardcode prices in the app. The owner manage
 ### 4. Get / Check / Refresh QRIS / Simulate
 - `GET /v1/payments/:id` — current normalized payment object.
 - `POST /v1/payments/:id/check` — force upstream status sync.
+- `POST /v1/payments/:id/cancel` — cancels an open payment: `status: "canceled"`, sends `payment.canceled`, idempotent. `409 already_paid` if it was paid before the cancel landed (the body carries the paid payment), `409 not_cancelable` for expired/failed, `409 transfer_claimed` for a manual transfer the buyer already claimed. Piti and Sumopod cannot void the QR/VA, so a canceled payment can still turn `paid` (with `paid_late: true`).
 - `POST /v1/payments/:id/refresh-qris` — refreshes short-lived Piti QRIS codes (`qris.refreshable === true`). Safe to call repeatedly; returns updated `qris.content` & `qris.expires_at`.
 - `POST /v1/payments/:id/simulate` — **test mode only**, body `{ "outcome": "paid" | "expired" | "failed" }`. Updates payment and dispatches a real signed webhook to your app.
 - `POST /v1/webhooks/test` — sends a signed `webhook.test` event immediately and returns HTTP status + latency.
@@ -235,7 +243,7 @@ When the project sells plans, don't hardcode prices in the app. The owner manage
 
 Headers sent by `<your-hub>`:
 - `X-Rare-Signature: t=<unix_seconds>,v1=<hex_hmac_sha256>`
-- `X-Rare-Event: payment.paid | payment.expired | payment.failed | payment.refunded | webhook.test`
+- `X-Rare-Event: payment.paid | payment.expired | payment.canceled | payment.failed | payment.refunded | webhook.test`
 - `X-Rare-Delivery: del_...`
 
 Web Crypto verifier (works in Cloudflare Workers, Edge, Node 18+, Bun, Deno):
@@ -283,5 +291,7 @@ export async function verifyRareSignature(
 ### Mandatory Webhook Rules
 1. Always verify against the **raw request body string** (`await request.text()`), never `JSON.stringify(parsed)`.
 2. Deduplicate by `event.id` (`evt_...`) so retries never double-fulfill an order.
-3. Always handle `payment.paid` even if the local record was already marked `expired` (`data.paid_late === true`).
-4. Respond `200 OK` within 10 seconds.
+3. Always handle `payment.paid` even if the local record was already marked `expired` or `canceled` (`data.paid_late === true`). Fulfill if the order is still open, otherwise refund or credit.
+4. If `data.duplicate_of` is set, the order was already paid: never fulfill again; refund or credit it.
+5. Before fulfilling, check `data.reference`, `data.amount` and `data.mode` against the order, and fulfill each order at most once (conditional update or transaction).
+6. Respond `200 OK` within 10 seconds.

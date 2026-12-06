@@ -5,7 +5,7 @@ export type ProviderName = 'piti' | 'sumopod';
 /** 'rare' = completed by the hub itself (free checkout), no gateway involved. */
 export type PaymentProvider = ProviderName | 'manual' | 'rare';
 export type PaymentMethod = 'qris' | 'va' | 'card' | 'bank_transfer' | 'free';
-export type PaymentStatus = 'pending' | 'paid' | 'expired' | 'failed' | 'refunded';
+export type PaymentStatus = 'pending' | 'paid' | 'expired' | 'failed' | 'refunded' | 'canceled';
 export type FeePayer = 'merchant' | 'customer';
 
 export const VA_BANKS = [
@@ -122,6 +122,10 @@ export interface NormalizedPayment {
   subscription_id: string | null;
   coupon_id: string | null;
   discount: number;
+  /** When the app canceled this payment. A canceled payment can still turn paid if the buyer pays the old QR/VA. */
+  canceled_at: string | null;
+  /** Another payment for the same reference was already paid: do not fulfill again, refund this one. */
+  duplicate_of: string | null;
   expires_at: string | null;
   paid_at: string | null;
   created_at: string;

@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
 import type { RareDb } from '../db/client';
 import { apps, payments, type AppRow, type PaymentRow } from '../db/schema';
 import { RareApiError } from '../lib/errors';
@@ -89,6 +89,8 @@ export function serializePayment(row: PaymentRow): NormalizedPayment {
     subscription_id: row.subscriptionId,
     coupon_id: row.couponId,
     discount: row.discount,
+    canceled_at: row.canceledAt,
+    duplicate_of: row.duplicateOf,
     expires_at: row.expiresAt,
     paid_at: row.paidAt,
     created_at: row.createdAt,
@@ -134,6 +136,124 @@ export interface CreatePaymentCommand {
   subscriptionId?: string;
   couponId?: string;
   discount?: number;
+  /**
+   * Treat `reference` as one order: refuse a second payment once it is paid, and reuse or
+   * replace an open one instead of opening a parallel QR/VA. Set by POST /v1/payments.
+   */
+  guardReference?: boolean;
+  /** Cancel open payments for this reference before creating the new one. */
+  replacePending?: boolean;
+}
+
+function isStillOpen(row: PaymentRow, nowMs = Date.now()): boolean {
+  if (row.status !== 'pending') return false;
+  if (!row.expiresAt) return true;
+  const expiresMs = Date.parse(row.expiresAt);
+  return Number.isNaN(expiresMs) || expiresMs > nowMs;
+}
+
+/**
+ * One order, one payment. Returns an open payment the app can keep showing, throws when the
+ * order is already paid or has an open payment for a different method, and cancels open
+ * payments first when the app asked to replace them.
+ */
+async function guardOrderReference(
+  env: Env,
+  db: RareDb,
+  cmd: CreatePaymentCommand,
+  fetchFn: FetchLike,
+): Promise<PaymentRow | null> {
+  const rows = await db
+    .select()
+    .from(payments)
+    .where(and(eq(payments.appId, cmd.app.id), eq(payments.mode, cmd.mode), eq(payments.reference, cmd.reference)))
+    .orderBy(desc(payments.createdAt));
+
+  const paid = rows.find((row) => row.status === 'paid' && !row.duplicateOf);
+  if (paid) {
+    throw new RareApiError(
+      409,
+      'reference_already_paid',
+      `Order "${cmd.reference}" is already paid by ${paid.id}. Use a new reference for a new order.`,
+      { payment_id: paid.id },
+    );
+  }
+
+  const open = rows.filter((row) => isStillOpen(row));
+  if (open.length === 0) return null;
+
+  if (!cmd.replacePending) {
+    const same = open.find(
+      (row) =>
+        row.method === cmd.method &&
+        row.amount === cmd.amount &&
+        (cmd.method !== 'va' || !cmd.vaBank || row.vaBank === cmd.vaBank),
+    );
+    if (same) return same;
+    const other = open[0]!;
+    throw new RareApiError(
+      409,
+      'reference_has_pending_payment',
+      `Order "${cmd.reference}" already has an open ${other.method} payment (${other.id}). ` +
+        'Keep showing it, cancel it first, or send "replace_pending": true.',
+      { payment_id: other.id, method: other.method },
+    );
+  }
+
+  for (const row of open) {
+    const result = await cancelPayment(env, db, row, fetchFn);
+    if (result.status === 'paid') {
+      throw new RareApiError(
+        409,
+        'reference_already_paid',
+        `Order "${cmd.reference}" was just paid by ${row.id}. Use a new reference for a new order.`,
+        { payment_id: row.id },
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * Stops the app from offering this payment again. Piti and Sumopod have no cancel call, so the
+ * old QR/VA may still be paid until it expires: that payment then turns paid with paid_late and
+ * canceled_at set, and the app should refund or credit it.
+ */
+export async function cancelPayment(
+  env: Env,
+  db: RareDb,
+  row: PaymentRow,
+  fetchFn: FetchLike = fetch,
+): Promise<PaymentRow> {
+  if (row.status === 'canceled') return row;
+  if (row.status !== 'pending') {
+    throw new RareApiError(409, 'not_cancelable', `Payment is already "${row.status}".`, {
+      status: row.status,
+    });
+  }
+  if (row.provider === 'manual' && row.claimedAt) {
+    throw new RareApiError(
+      409,
+      'transfer_claimed',
+      'The buyer already said they transferred. Approve or reject the transfer instead.',
+    );
+  }
+
+  let current = row;
+  if (row.provider === 'piti' || row.provider === 'sumopod') {
+    // Catch a payment that landed before the cancel did.
+    try {
+      await syncPaymentFromProvider(env, db, row, 'check', fetchFn);
+      current = (await db.select().from(payments).where(eq(payments.id, row.id)).get()) ?? row;
+    } catch {
+      current = row;
+    }
+    if (current.status !== 'pending') return current;
+  }
+
+  return applyProviderUpdate(env, db, current, { status: 'canceled' }, fetchFn, {
+    inlineDelivery: !env.WEBHOOK_QUEUE,
+  });
 }
 
 export async function createPayment(
@@ -156,6 +276,11 @@ export async function createPayment(
 
   if (existing) {
     return { payment: serializePayment(existing), created: false };
+  }
+
+  if (cmd.guardReference) {
+    const reusable = await guardOrderReference(env, db, cmd, fetchFn);
+    if (reusable) return { payment: serializePayment(reusable), created: false };
   }
 
   if (cmd.method === 'bank_transfer') {
@@ -324,32 +449,59 @@ export async function applyProviderUpdate(
   if (prevStatus === 'paid' && nextStatus !== 'refunded') {
     nextStatus = 'paid';
   }
+  // A canceled payment only moves again if the buyer pays it anyway.
+  if (prevStatus === 'canceled' && nextStatus !== 'paid') {
+    nextStatus = 'canceled';
+  }
 
   const paidLate =
     Boolean(existing.paidLate) ||
     Boolean(update.paidLate) ||
-    (prevStatus === 'expired' && nextStatus === 'paid');
+    ((prevStatus === 'expired' || prevStatus === 'canceled') && nextStatus === 'paid');
 
   const now = new Date().toISOString();
   const paidAt =
     nextStatus === 'paid' ? (update.paidAt ?? existing.paidAt ?? now) : existing.paidAt;
+  const closesCheckout = nextStatus === 'paid' || nextStatus === 'canceled';
+
+  // Renewals reuse the subscription id as reference, so only one-off orders are compared.
+  let duplicateOf = existing.duplicateOf;
+  if (prevStatus !== 'paid' && nextStatus === 'paid' && !existing.subscriptionId && !duplicateOf) {
+    const firstPaid = await db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.appId, existing.appId),
+          eq(payments.mode, existing.mode),
+          eq(payments.reference, existing.reference),
+          eq(payments.status, 'paid'),
+          ne(payments.id, existing.id),
+        ),
+      )
+      .orderBy(asc(payments.paidAt))
+      .get();
+    duplicateOf = firstPaid?.id ?? null;
+  }
 
   await db
     .update(payments)
     .set({
       status: nextStatus,
       paidLate: paidLate ? 1 : 0,
+      canceledAt: nextStatus === 'canceled' && prevStatus !== 'canceled' ? now : existing.canceledAt,
+      duplicateOf,
       fee: update.fee ?? existing.fee,
       total: update.total ?? existing.total,
       net: update.net ?? existing.net,
       qrisContent:
-        nextStatus === 'paid'
+        closesCheckout
           ? null
           : update.qris !== undefined
             ? (update.qris?.content ?? null)
             : existing.qrisContent,
       qrisExpiresAt:
-        nextStatus === 'paid'
+        closesCheckout
           ? null
           : update.qris !== undefined
             ? (update.qris?.expiresAt ?? null)
@@ -366,14 +518,19 @@ export async function applyProviderUpdate(
     throw new RareApiError(500, 'db_read_failed', 'Failed to reload updated payment.');
   }
 
-  if (prevStatus !== 'paid' && nextStatus === 'paid' && (refreshed.subscriptionId || refreshed.couponId)) {
+  if (
+    prevStatus !== 'paid' &&
+    nextStatus === 'paid' &&
+    !refreshed.duplicateOf &&
+    (refreshed.subscriptionId || refreshed.couponId)
+  ) {
     await onCommercePaymentPaid(env, db, refreshed, fetchFn);
   }
 
   const shouldNotify =
     options?.dispatchWebhook !== false &&
     prevStatus !== nextStatus &&
-    ['paid', 'expired', 'failed', 'refunded'].includes(nextStatus);
+    ['paid', 'expired', 'failed', 'refunded', 'canceled'].includes(nextStatus);
 
   if (shouldNotify) {
     const appRow = await db.select().from(apps).where(eq(apps.id, refreshed.appId)).get();

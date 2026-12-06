@@ -199,6 +199,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
       expired: 0,
       failed: 0,
       refunded: 0,
+      canceled: 0,
       awaiting_review: 0,
     };
 
@@ -573,6 +574,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
       expired: 0,
       failed: 0,
       refunded: 0,
+      canceled: 0,
       awaiting_review: 0,
     };
     // Manual transfers still waiting on the owner: open ones, plus expired ones the buyer claimed.

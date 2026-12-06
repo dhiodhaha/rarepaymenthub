@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { errorPayload, RareApiError } from './lib/errors';
+import { PAYMENT_SAFETY_RULES } from './lib/payment-safety';
 import type { FetchLike } from './providers/types';
 import { createAdminRouter } from './routes/admin';
 import { createMcpRouter } from './routes/mcp';
@@ -76,6 +77,7 @@ export function createApp(fetchFn: FetchLike = fetch) {
       `- GET  ${base}/v1/payments/:id — Read normalized payment status`,
       `- POST ${base}/v1/payments/:id/check — Active upstream status sync`,
       `- POST ${base}/v1/payments/:id/refresh-qris — Refresh short-lived Piti QRIS code`,
+      `- POST ${base}/v1/payments/:id/cancel — Cancel an open payment (status "canceled", sends payment.canceled). 409 already_paid if it was paid first.`,
       `- POST ${base}/v1/payments/:id/claim — Manual transfer: buyer pressed "I've transferred" (optional proof_url, payer_note). The owner then approves; payment.paid follows.`,
       `- POST ${base}/v1/payments/:id/simulate — Sandbox only: simulate paid/expired/failed`,
       `- POST ${base}/v1/webhooks/test — Send signed webhook.test to project webhook_url`,
@@ -89,9 +91,12 @@ export function createApp(fetchFn: FetchLike = fetch) {
       '- Lifecycle: incomplete -> active -> (due reminder 3 days before) -> past_due at period end -> expired 3 days later. Grant access while status is active or past_due.',
       '- Free checkouts: when a coupon brings the price to Rp0, the response already has payment.status "paid" (provider "rare", method "free", display_mode "none") and the subscription is active. Skip the payment screen; payment.paid and subscription.activated still arrive by webhook. A forever 100% coupon renews by itself (subscription.renewed, no due reminder). Prices between Rp1 and Rp999 are rejected with amount_too_low.',
       '',
+      '## Payment Safety (one order, one charge)',
+      ...PAYMENT_SAFETY_RULES.map((rule) => `- ${rule}`),
+      '',
       '## Outbound Webhooks',
       '- Header: X-Rare-Signature: t=<unix_sec>,v1=<hmac_sha256_hex(t + "." + rawBody, webhook_secret)>',
-      '- Events: payment.paid (handle paid_late: true), payment.expired, payment.failed, payment.refunded, webhook.test',
+      '- Events: payment.paid (handle paid_late: true and duplicate_of), payment.expired, payment.canceled, payment.failed, payment.refunded, webhook.test',
       '- Subscription events (data = subscription): subscription.activated, subscription.renewed, subscription.due (ask the customer to renew), subscription.past_due, subscription.expired (revoke access), subscription.canceled, subscription.updated',
       '- Always verify against raw request body and deduplicate by event.id.',
       '',

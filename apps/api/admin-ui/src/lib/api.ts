@@ -111,8 +111,12 @@ export interface AdminPayment {
   reference: string;
   method: PaymentMethod;
   display_mode?: PaymentDisplayMode;
-  status: 'pending' | 'paid' | 'expired' | 'failed' | 'refunded';
+  status: 'pending' | 'paid' | 'expired' | 'failed' | 'refunded' | 'canceled';
   paid_late: boolean;
+  /** Canceled by the app; if it is paid anyway, refund it. */
+  canceled_at?: string | null;
+  /** The order was already paid by this payment: refund this one. */
+  duplicate_of?: string | null;
   amount: number;
   fee: number;
   total: number;
@@ -165,6 +169,7 @@ export interface AdminOverview {
       expired: number;
       failed: number;
       refunded: number;
+      canceled: number;
     };
   };
   analytics?: {
@@ -209,6 +214,7 @@ export interface PaymentCounts {
   expired: number;
   failed: number;
   refunded: number;
+  canceled: number;
   /** Manual transfers waiting on the owner. Older hubs leave it out. */
   awaiting_review?: number;
 }

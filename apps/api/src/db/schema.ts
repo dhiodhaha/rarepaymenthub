@@ -40,7 +40,7 @@ export const payments = sqliteTable('payments', {
   reference: text('reference').notNull(),
   method: text('method', { enum: ['qris', 'va', 'card', 'bank_transfer', 'free'] }).notNull(),
   vaBank: text('va_bank'),
-  status: text('status', { enum: ['pending', 'paid', 'expired', 'failed', 'refunded'] }).notNull(),
+  status: text('status', { enum: ['pending', 'paid', 'expired', 'failed', 'refunded', 'canceled'] }).notNull(),
   paidLate: integer('paid_late').notNull().default(0),
   currency: text('currency').notNull().default('IDR'),
   amount: integer('amount').notNull(),
@@ -72,6 +72,9 @@ export const payments = sqliteTable('payments', {
   subscriptionId: text('subscription_id'),
   couponId: text('coupon_id'),
   discount: integer('discount').notNull().default(0),
+  canceledAt: text('canceled_at'),
+  /** Set when another payment for the same reference was already paid: refund this one. */
+  duplicateOf: text('duplicate_of'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
