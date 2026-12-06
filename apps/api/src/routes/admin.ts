@@ -224,6 +224,7 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
       ['piti', { code: 'piti', label: 'Piti.id', count: 0, volume_idr: 0 }],
       ['sumopod', { code: 'sumopod', label: 'Sumopod', count: 0, volume_idr: 0 }],
       ['manual', { code: 'manual', label: 'Manual transfer', count: 0, volume_idr: 0 }],
+      ['rare', { code: 'rare', label: 'Free (coupon)', count: 0, volume_idr: 0 }],
     ]);
     const byMethodMap = new Map<string, { code: string; label: string; count: number; volume_idr: number }>();
 
@@ -278,7 +279,9 @@ export function createAdminRouter(fetchFn: FetchLike = fetch) {
             ? `VA · ${p.vaBank.toUpperCase()}`
             : p.method === 'bank_transfer'
               ? 'Bank transfer'
-              : p.method.toUpperCase();
+              : p.method === 'free'
+                ? 'Free'
+                : p.method.toUpperCase();
       const mEntry = byMethodMap.get(methodKey) ?? {
         code: methodKey,
         label: methodLabel,

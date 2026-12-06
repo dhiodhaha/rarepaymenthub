@@ -236,4 +236,53 @@ describe('Products, coupons and subscriptions', () => {
     expect(sub.status).toBe('canceled');
     expect(h.events.some((e) => e.type === 'subscription.canceled')).toBe(true);
   });
+
+  it('completes a 100% coupon checkout without a gateway and renews it for free', async () => {
+    const h = harness();
+    const { appId, appHeaders, ebook } = await h.setup();
+    const coupon = (body: Record<string, unknown>) =>
+      h.call(`/admin/api/apps/${appId}/coupons`, { method: 'POST', headers: h.admin, body: JSON.stringify(body) });
+    expect((await coupon({ code: 'FREEPRO', percent_off: 100, duration: 'forever' })).status).toBe(201);
+    expect((await coupon({ code: 'EBOOKFREE', amount_off: 50_000, product_ids: [ebook.id] })).status).toBe(201);
+
+    // Method is ignored: nothing to pay, so the hub never touches a gateway.
+    const res = await h.checkout(appHeaders, 'free-1', { product: 'pro_monthly', coupon_code: 'freepro', method: 'qris' });
+    expect(res.status).toBe(201);
+    expect(res.json.pricing).toMatchObject({ list_price: 99_000, discount: 99_000, amount: 0 });
+    expect(res.json.payment).toMatchObject({
+      status: 'paid',
+      provider: 'rare',
+      method: 'free',
+      display_mode: 'none',
+      amount: 0,
+      total: 0,
+    });
+    expect(res.json.subscription.status).toBe('active');
+    expect(h.events.map((e) => e.type).sort()).toEqual(['payment.paid', 'subscription.activated']);
+
+    const replay = await h.checkout(appHeaders, 'free-1', { product: 'pro_monthly', coupon_code: 'freepro' });
+    expect(replay.status).toBe(200);
+    expect(replay.json.payment.id).toBe(res.json.payment.id);
+
+    const ebookFree = await h.checkout(appHeaders, 'free-2', { product: 'ebook', coupon_code: 'EBOOKFREE' });
+    expect(ebookFree.json.payment).toMatchObject({ status: 'paid', amount: 0 });
+
+    // Forever 100%: the cron renews it instead of asking the customer to pay.
+    const subId = res.json.subscription.id;
+    const soon = new Date(Date.now() + DAY).toISOString();
+    await h.setPeriodEnd(subId, soon);
+    const report = await h.maintenance();
+    expect(report.json.data.renewed_free).toBe(1);
+    expect(h.events.some((e) => e.type === 'subscription.due')).toBe(false);
+    expect(h.events.map((e) => e.type)).toContain('subscription.renewed');
+    const sub = (await h.call(`/v1/subscriptions/${subId}`, { headers: appHeaders })).json;
+    expect(sub.status).toBe('active');
+    expect(sub.current_period_start).toBe(soon);
+    expect(sub.current_period_end).toBe(addInterval(soon, 'month', 1));
+
+    // Running again changes nothing: the new period is a month away.
+    await h.maintenance();
+    expect(h.events.filter((e) => e.type === 'subscription.renewed')).toHaveLength(1);
+  });
 });
+

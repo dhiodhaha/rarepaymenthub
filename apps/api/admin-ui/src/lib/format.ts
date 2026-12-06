@@ -42,6 +42,7 @@ export function prettyJson(raw: string | null | undefined): string {
 
 export function providerLabel(provider: string): string {
   if (provider === 'manual') return 'Manual transfer';
+  if (provider === 'rare') return 'Free';
   if (provider === 'piti') return 'Piti';
   if (provider === 'sumopod') return 'Sumopod';
   return provider;
@@ -49,6 +50,7 @@ export function providerLabel(provider: string): string {
 
 export function methodLabel(method: string, vaBank?: string | null): string {
   if (method === 'bank_transfer') return 'Bank transfer';
+  if (method === 'free') return 'Free (100% coupon)';
   if (method === 'va' && vaBank) return `VA · ${vaBank.toUpperCase()}`;
   return method.toUpperCase();
 }

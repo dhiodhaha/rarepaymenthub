@@ -245,7 +245,7 @@ const MCP_TOOLS: McpToolDef[] = [
   {
     name: 'rare_create_coupon',
     description:
-      'Create a coupon code for a project: exactly one of percent_off (1-99) or amount_off (IDR). duration once = first payment only, forever = also every subscription renewal. Optional product_ids, max_redemptions, expires_at (ISO).',
+      'Create a coupon code for a project: exactly one of percent_off (1-100) or amount_off (IDR). duration once = first payment only, forever = also every subscription renewal. A 100% (or full-amount) coupon makes checkout free: no gateway is called, the payment is recorded as provider rare / method free / amount 0, and a forever one renews the subscription automatically. Optional product_ids, max_redemptions, expires_at (ISO).',
     inputSchema: {
       type: 'object',
       required: ['app_id_or_slug', 'code'],

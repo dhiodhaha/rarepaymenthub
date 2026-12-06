@@ -33,7 +33,9 @@ export function serializePayment(row: PaymentRow): NormalizedPayment {
 
   const checkoutUrl = row.providerCheckoutUrl ?? row.cardUrl ?? null;
   const displayMode =
-    row.provider === 'manual'
+    row.provider === 'rare'
+      ? 'none'
+      : row.provider === 'manual'
       ? 'native_manual_transfer'
       : row.qrisContent
         ? 'native_qr'
@@ -264,6 +266,13 @@ export async function syncPaymentFromProvider(
   action: 'check' | 'refresh_qris',
   fetchFn: FetchLike = fetch,
 ): Promise<NormalizedPayment> {
+  if (row.provider === 'rare') {
+    if (action === 'refresh_qris') {
+      throw new RareApiError(409, 'not_qris', 'Only QRIS payments can refresh QR codes.');
+    }
+    return serializePayment(row);
+  }
+
   if (row.provider === 'manual') {
     if (action === 'refresh_qris') {
       throw new RareApiError(409, 'not_qris', 'Only QRIS payments can refresh QR codes.');

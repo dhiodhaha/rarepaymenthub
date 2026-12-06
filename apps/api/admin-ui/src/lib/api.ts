@@ -2,9 +2,10 @@ export type PaymentMode = 'test' | 'live';
 /** Gateway a project routes QRIS/VA/card through. */
 export type ProviderName = 'piti' | 'sumopod';
 /** Who processed a payment: a gateway, or the hub itself for manual bank transfers. */
-export type PaymentProvider = ProviderName | 'manual';
-export type PaymentMethod = 'qris' | 'va' | 'card' | 'bank_transfer';
-export type PaymentDisplayMode = 'native_qr' | 'native_va' | 'native_manual_transfer' | 'redirect';
+/** 'rare' = completed by the hub itself (free checkout), no gateway involved. */
+export type PaymentProvider = ProviderName | 'manual' | 'rare';
+export type PaymentMethod = 'qris' | 'va' | 'card' | 'bank_transfer' | 'free';
+export type PaymentDisplayMode = 'native_qr' | 'native_va' | 'native_manual_transfer' | 'redirect' | 'none';
 export type TransferDirection = 'subtract' | 'add';
 
 export interface BankAccount {

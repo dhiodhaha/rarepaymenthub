@@ -218,6 +218,8 @@ When the project sells plans, don't hardcode prices in the app. The owner manage
 - QRIS and VA can't auto-debit. Rare sends `subscription.due` 3 days before `current_period_end`; the app then asks the customer to pay `POST /v1/subscriptions/:id/renew` (Idempotency-Key `renew-<sub_id>-<current_period_end>`). Paying early or late within the grace period keeps the billing date (`subscription.renewed`).
 - Unpaid at period end: `subscription.past_due`; still unpaid 3 days later: `subscription.expired`. Grant access while `status` is `active` or `past_due`; revoke on `expired` or `canceled`.
 - `POST /v1/subscriptions/:id/cancel` with `{ "at_period_end": true }` keeps access until the period ends.
+- **Free checkouts.** When a coupon (up to 100%) brings the price to Rp0, no gateway is called. The checkout response already has `payment.status: "paid"`, `provider: "rare"`, `method: "free"`, `display_mode: "none"`, and an `active` subscription. Skip the payment screen and show success; the `payment.paid` and `subscription.activated` webhooks still arrive, so the same grant-access code path works. A `forever` 100% coupon renews by itself each period (`subscription.renewed`, no `subscription.due`). A price between Rp1 and Rp999 fails with `amount_too_low`.
+- Free access that isn't a purchase (staff, invited or grandfathered users) belongs in the app itself, not in Rare.
 - Look up a user's plan with `GET /v1/subscriptions?customer_ref=<your user id>`, but treat webhooks as the source of truth for granting access.
 
 ### 4. Get / Check / Refresh QRIS / Simulate

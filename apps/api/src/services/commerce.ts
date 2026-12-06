@@ -25,7 +25,7 @@ import type {
   ProviderName,
   VaBank,
 } from '../types/env';
-import { createPayment, serializePayment } from './payments';
+import { applyProviderUpdate, createPayment, serializePayment } from './payments';
 import { enqueueAppWebhook } from './webhooks';
 
 /** Days before period end that subscription.due is sent. */
@@ -68,7 +68,7 @@ export const couponInputSchema = z
       .max(32)
       .regex(/^[A-Za-z0-9_-]+$/, 'Code may contain letters, numbers, _ and -.')
       .transform((s) => s.toUpperCase()),
-    percent_off: z.number().int().min(1).max(99).nullable().optional(),
+    percent_off: z.number().int().min(1).max(100).nullable().optional(),
     amount_off: z.number().int().min(1).nullable().optional(),
     duration: z.enum(['once', 'forever']).default('once'),
     product_ids: z.array(z.string()).max(50).nullable().optional(),
@@ -339,9 +339,7 @@ export async function createCheckout(
 
   const coupon = await resolveCoupon(db, cmd.app, product, cmd.couponCode);
   const pricing = priceWithCoupon(product, coupon);
-  if (pricing.amount < 1000) {
-    throw new RareApiError(422, 'amount_too_low', 'The discounted price must be at least Rp1.000.');
-  }
+  assertChargeable(pricing.amount);
 
   const now = new Date().toISOString();
   let sub: SubscriptionRow | null = null;
@@ -364,7 +362,7 @@ export async function createCheckout(
 
   let payment: NormalizedPayment;
   try {
-    ({ payment } = await createPayment(
+    ({ payment } = await createPaymentOrFree(
       env,
       db,
       {
@@ -406,6 +404,83 @@ export async function createCheckout(
   };
 }
 
+/** Rp0 completes without a gateway; Rp1-999 can't be charged by QRIS/VA and isn't free either. */
+function assertChargeable(amount: number): void {
+  if (amount > 0 && amount < 1000) {
+    throw new RareApiError(
+      422,
+      'amount_too_low',
+      'The discounted price must be Rp0 (free) or at least Rp1.000.',
+    );
+  }
+}
+
+type PaymentInput = Parameters<typeof createPayment>[2];
+
+/**
+ * A free checkout (100% coupon) never reaches Piti or Sumopod: the hub records a paid
+ * Rp0 payment itself, which sends payment.paid and activates or renews the subscription.
+ */
+async function createPaymentOrFree(
+  env: Env,
+  db: RareDb,
+  cmd: PaymentInput,
+  fetchFn: FetchLike,
+): Promise<{ payment: NormalizedPayment }> {
+  if (cmd.amount > 0) return createPayment(env, db, cmd, fetchFn);
+
+  const id = createPrefixedId('pay');
+  const now = new Date().toISOString();
+  await db.insert(payments).values({
+    id,
+    appId: cmd.app.id,
+    mode: cmd.mode,
+    provider: 'rare',
+    providerPaymentId: id,
+    idempotencyKey: cmd.idempotencyKey,
+    reference: cmd.reference,
+    method: 'free',
+    status: 'pending',
+    currency: 'IDR',
+    amount: 0,
+    fee: 0,
+    total: 0,
+    net: 0,
+    feePayer: 'merchant',
+    description: cmd.description ?? null,
+    customerJson: cmd.customer ? JSON.stringify(cmd.customer) : null,
+    returnUrl: cmd.returnUrl ?? null,
+    rawProviderJson: null,
+    productId: cmd.productId ?? null,
+    subscriptionId: cmd.subscriptionId ?? null,
+    couponId: cmd.couponId ?? null,
+    discount: cmd.discount ?? 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const row = (await db.select().from(payments).where(eq(payments.id, id)).get())!;
+  const paid = await applyProviderUpdate(env, db, row, { status: 'paid', paidAt: now }, fetchFn, {
+    inlineDelivery: !env.WEBHOOK_QUEUE,
+  });
+  return { payment: serializePayment(paid) };
+}
+
+/** Only "forever" coupons carry over to renewals, and only while still valid. */
+async function renewalPricing(
+  db: RareDb,
+  sub: SubscriptionRow,
+  product: ProductRow,
+): Promise<{ coupon: CouponRow | null; pricing: Pricing }> {
+  let coupon: CouponRow | null = null;
+  if (sub.couponId) {
+    const c = await db.select().from(coupons).where(eq(coupons.id, sub.couponId)).get();
+    if (c && c.duration === 'forever' && c.active && (!c.expiresAt || c.expiresAt > new Date().toISOString())) {
+      coupon = c;
+    }
+  }
+  return { coupon, pricing: priceWithCoupon(product, coupon) };
+}
+
 export interface RenewCommand extends PaymentChoice {
   app: AppRow;
   mode: PaymentMode;
@@ -434,17 +509,10 @@ export async function renewSubscription(
   const product = await loadProduct(db, sub.productId);
   if (!product) throw new RareApiError(404, 'product_not_found', 'The subscribed product no longer exists.');
 
-  // Only "forever" coupons carry over to renewals, and only while still valid.
-  let coupon: CouponRow | null = null;
-  if (sub.couponId) {
-    const c = await db.select().from(coupons).where(eq(coupons.id, sub.couponId)).get();
-    if (c && c.duration === 'forever' && c.active && (!c.expiresAt || c.expiresAt > new Date().toISOString())) {
-      coupon = c;
-    }
-  }
-  const pricing = priceWithCoupon(product, coupon);
+  const { coupon, pricing } = await renewalPricing(db, sub, product);
+  assertChargeable(pricing.amount);
 
-  const { payment } = await createPayment(
+  const { payment } = await createPaymentOrFree(
     env,
     db,
     {
@@ -589,6 +657,31 @@ export interface MaintenanceReport {
   expired: number;
   canceled: number;
   abandoned: number;
+  /** Subscriptions on a 100% "forever" coupon, renewed without asking the customer to pay. */
+  renewed_free: number;
+}
+
+/** A subscription whose renewal costs Rp0 renews itself; nobody has anything to pay. */
+async function renewIfFree(env: Env, db: RareDb, sub: SubscriptionRow, fetchFn: FetchLike): Promise<boolean> {
+  const product = await loadProduct(db, sub.productId);
+  if (!product) return false;
+  const { pricing } = await renewalPricing(db, sub, product);
+  if (pricing.amount !== 0) return false;
+  const app = await db.select().from(apps).where(eq(apps.id, sub.appId)).get();
+  if (!app) return false;
+  await renewSubscription(
+    env,
+    db,
+    {
+      app,
+      mode: sub.mode,
+      idempotencyKey: `free-renew-${sub.id}-${sub.currentPeriodEnd}`,
+      subscriptionId: sub.id,
+      method: 'free',
+    },
+    fetchFn,
+  );
+  return true;
 }
 
 /** Runs on the cron trigger: sends renewal reminders and moves subscriptions through their lifecycle. */
@@ -599,7 +692,7 @@ export async function runSubscriptionMaintenance(
   fetchFn: FetchLike = fetch,
 ): Promise<MaintenanceReport> {
   const nowIso = now.toISOString();
-  const report: MaintenanceReport = { due: 0, past_due: 0, expired: 0, canceled: 0, abandoned: 0 };
+  const report: MaintenanceReport = { due: 0, past_due: 0, expired: 0, canceled: 0, abandoned: 0, renewed_free: 0 };
 
   const transition = async (sub: SubscriptionRow, set: Partial<SubscriptionRow>, event: string | null) => {
     await db
@@ -629,6 +722,10 @@ export async function runSubscriptionMaintenance(
         report.past_due += 1;
       }
     } else if (!sub.cancelAtPeriodEnd && sub.dueNotifiedFor !== end) {
+      if (await renewIfFree(env, db, sub, fetchFn)) {
+        report.renewed_free += 1;
+        continue;
+      }
       await transition(sub, { dueNotifiedFor: end }, 'subscription.due');
       report.due += 1;
     }

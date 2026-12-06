@@ -640,7 +640,7 @@ function CouponModal({
     const e: Errors = {};
     if (isNew) {
       if (!/^[A-Z0-9_-]{3,32}$/.test(code)) e.code = 'Use 3 to 32 letters, numbers, _ or -.';
-      if (kind === 'percent' && !isWholeNumber(percentOff, 1, 99)) e.percent_off = 'Use 1 to 99.';
+      if (kind === 'percent' && !isWholeNumber(percentOff, 1, 100)) e.percent_off = 'Use 1 to 100. 100 makes it free.';
       if (kind === 'amount' && !isWholeNumber(amountOff, 1)) e.amount_off = 'Use a whole amount above 0.';
     }
     if (maxRedemptions.trim()) {

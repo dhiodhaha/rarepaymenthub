@@ -34,11 +34,11 @@ export const payments = sqliteTable('payments', {
     .notNull()
     .references(() => apps.id, { onDelete: 'cascade' }),
   mode: text('mode', { enum: ['test', 'live'] }).notNull(),
-  provider: text('provider', { enum: ['piti', 'sumopod', 'manual'] }).notNull(),
+  provider: text('provider', { enum: ['piti', 'sumopod', 'manual', 'rare'] }).notNull(),
   providerPaymentId: text('provider_payment_id').notNull(),
   idempotencyKey: text('idempotency_key').notNull(),
   reference: text('reference').notNull(),
-  method: text('method', { enum: ['qris', 'va', 'card', 'bank_transfer'] }).notNull(),
+  method: text('method', { enum: ['qris', 'va', 'card', 'bank_transfer', 'free'] }).notNull(),
   vaBank: text('va_bank'),
   status: text('status', { enum: ['pending', 'paid', 'expired', 'failed', 'refunded'] }).notNull(),
   paidLate: integer('paid_late').notNull().default(0),
